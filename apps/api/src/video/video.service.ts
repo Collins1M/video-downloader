@@ -184,11 +184,21 @@ export class VideoService {
       throw new FileExpiredException();
     }
 
-    const downloadName = `${sanitizeForFilename(job.title ?? job.id)}.${filename.split(".").pop()}`;
+    let baseName = sanitizeForFilename(job.title ?? job.id);
+    const slideMatch = /^slide(\d+)-/i.exec(job.format);
+    if (slideMatch) {
+      baseName = `${baseName}-slide-${slideMatch[1]}`;
+    }
+
+    const downloadName = `${baseName}.${filename.split(".").pop()}`;
     return { path, filename: downloadName };
   }
 }
 
 function sanitizeForFilename(input: string): string {
-  return input.replace(/[^a-zA-Z0-9 _.-]/g, "").trim().slice(0, 100) || "download";
+  return input
+    .toLowerCase()
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80) || "download";
 }
