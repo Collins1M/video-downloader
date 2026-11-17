@@ -113,8 +113,6 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
             return;
           }
 
-          const isPornhub = finalArgs.some(arg => arg.includes("pornhub"));
-
           // If ageConsent was NOT passed yet, signal to prompt for age consent first
           if (!options.ageConsent) {
             if (
@@ -123,7 +121,7 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
               lowerStderr.includes("age-restricted") ||
               lowerStderr.includes("can't be seen by certain audiences") ||
               lowerStderr.includes("isn't available to everyone") ||
-              (lowerStderr.includes("redirection detected") && !isPornhub) ||
+              lowerStderr.includes("redirection detected") ||
               lowerStderr.includes("require login")
             ) {
               reject(new AgeConsentRequiredError(stderr));
@@ -132,15 +130,15 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
           }
 
           // If ageConsent WAS passed and content is still restricted to logged-in/private audiences,
-          // then Instagram/platform strictly requires a logged-in account.
+          // then Instagram/platform strictly requires a logged-in account or is unavailable.
           if (
             lowerStderr.includes("you need to log in") ||
             lowerStderr.includes("use --cookies") ||
             lowerStderr.includes("isn't available to everyone") ||
             lowerStderr.includes("can't be seen by certain audiences") ||
-            (lowerStderr.includes("redirection detected") && !isPornhub)
+            lowerStderr.includes("redirection detected")
           ) {
-            reject(new AuthenticationRequiredError(stderr));
+            reject(new VideoUnavailableError(stderr));
             return;
           }
 
@@ -331,10 +329,14 @@ export async function fetchYtDlpInfo(
     }
 
     // TikTok photo post extraction fallback
-    const tikTokPhotoMatch = /tiktok\.com\/@[^/]+\/photo\/(\d+)/i.exec(url);
-    if (tikTokPhotoMatch) {
-      console.log(`[YtDlp] Attempting TikTok photo post extraction for ${url}...`);
-      const tkPhotoInfo = await fetchTikTokPhotoPost(url);
+    const errorText = err instanceof Error ? err.message : String(err);
+    const photoUrlMatch =
+      /https:\/\/[^\s]+tiktok\.com\/@[^/]+\/photo\/(\d+)[^\s]*/i.exec(url) ||
+      /https:\/\/[^\s]+tiktok\.com\/@[^/]+\/photo\/(\d+)[^\s]*/i.exec(errorText);
+    if (photoUrlMatch) {
+      const targetPhotoUrl = photoUrlMatch[0];
+      console.log(`[YtDlp] Attempting TikTok photo post extraction for ${targetPhotoUrl}...`);
+      const tkPhotoInfo = await fetchTikTokPhotoPost(targetPhotoUrl);
       if (tkPhotoInfo) {
         console.log(`[YtDlp] TikTok photo extraction successful for ${tkPhotoInfo.id}`);
         return tkPhotoInfo;
