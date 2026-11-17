@@ -329,6 +329,17 @@ export async function fetchYtDlpInfo(
         return twImgInfo;
       }
     }
+
+    // TikTok photo post extraction fallback
+    const tikTokPhotoMatch = /tiktok\.com\/@[^/]+\/photo\/(\d+)/i.exec(url);
+    if (tikTokPhotoMatch) {
+      console.log(`[YtDlp] Attempting TikTok photo post extraction for ${url}...`);
+      const tkPhotoInfo = await fetchTikTokPhotoPost(url);
+      if (tkPhotoInfo) {
+        console.log(`[YtDlp] TikTok photo extraction successful for ${tkPhotoInfo.id}`);
+        return tkPhotoInfo;
+      }
+    }
     throw err;
   }
 }
@@ -706,6 +717,88 @@ export async function fetchInstagramStoryMedia(url: string): Promise<YtDlpInfo |
   }
 
   return null;
+}
+
+export async function fetchTikTokPhotoPost(url: string): Promise<YtDlpInfo | null> {
+  const match = /tiktok\.com\/@[^/]+\/photo\/(\d+)/i.exec(url);
+  if (!match) return null;
+
+  const photoId = match[1];
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+
+    let title = "TikTok Photo Post";
+    const ogTitleMatch = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);
+    if (ogTitleMatch) {
+      title = decodeHtmlEntities(ogTitleMatch[1]);
+    }
+
+    const imageUrls: string[] = [];
+    const imgRegex = /https:\/\/[^"'\s]+?\.(?:jpeg|jpg|webp|png)[^"'\s]*/gi;
+    let m;
+    while ((m = imgRegex.exec(html)) !== null) {
+      const imgUrl = m[0];
+      if ((imgUrl.includes("tiktokcdn") || imgUrl.includes("byteoversea")) && !imageUrls.includes(imgUrl) && !imgUrl.includes("avatar")) {
+        imageUrls.push(imgUrl);
+      }
+    }
+
+    if (imageUrls.length === 0) {
+      const ogImgMatch = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i);
+      if (ogImgMatch) {
+        imageUrls.push(decodeHtmlEntities(ogImgMatch[1]));
+      }
+    }
+
+    if (imageUrls.length === 0) return null;
+
+    const entries: YtDlpInfo[] = imageUrls.map((imgUrl, index) => ({
+      id: `${photoId}-${index + 1}`,
+      title: `${title} (Slide ${index + 1}/${imageUrls.length})`,
+      thumbnail: imgUrl,
+      url: imgUrl,
+      duration: 0,
+      webpage_url: url,
+      extractor_key: "TikTok",
+      extractor: "tiktok",
+      formats: [
+        {
+          format_id: `image-${index + 1}`,
+          ext: "jpg",
+          height: 1080,
+          width: 1080,
+          vcodec: "none",
+          acodec: "none",
+          protocol: "https",
+          url: imgUrl,
+        },
+      ],
+    }));
+
+    return {
+      id: photoId,
+      title,
+      thumbnail: entries[0].thumbnail,
+      url: entries[0].url,
+      duration: 0,
+      webpage_url: url,
+      extractor_key: "TikTok",
+      extractor: "tiktok",
+      _type: "playlist",
+      entries,
+      formats: entries[0].formats,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | null> {
