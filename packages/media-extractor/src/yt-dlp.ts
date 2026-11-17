@@ -113,6 +113,8 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
             return;
           }
 
+          const isPornhub = finalArgs.some(arg => arg.includes("pornhub"));
+
           // If ageConsent was NOT passed yet, signal to prompt for age consent first
           if (!options.ageConsent) {
             if (
@@ -121,7 +123,7 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
               lowerStderr.includes("age-restricted") ||
               lowerStderr.includes("can't be seen by certain audiences") ||
               lowerStderr.includes("isn't available to everyone") ||
-              lowerStderr.includes("redirection detected") ||
+              (lowerStderr.includes("redirection detected") && !isPornhub) ||
               lowerStderr.includes("require login")
             ) {
               reject(new AgeConsentRequiredError(stderr));
@@ -136,7 +138,7 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
             lowerStderr.includes("use --cookies") ||
             lowerStderr.includes("isn't available to everyone") ||
             lowerStderr.includes("can't be seen by certain audiences") ||
-            lowerStderr.includes("redirection detected")
+            (lowerStderr.includes("redirection detected") && !isPornhub)
           ) {
             reject(new AuthenticationRequiredError(stderr));
             return;

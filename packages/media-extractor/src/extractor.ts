@@ -54,12 +54,14 @@ export async function analyzeUrl(
       const entryPlatform = detectPlatform(entry.webpage_url ?? url, entry.extractor_key ?? info.extractor_key);
       const isImage = !entry.duration || entry.duration === 0;
 
+      const entryDirectVideoUrl = entry.url && entry.url.startsWith("http") && !/\.(jpg|jpeg|png|webp)($|\?)/i.test(entry.url) ? entry.url : undefined;
       const entryVideoInfo: VideoInfo = {
         title: entry.title || (isImage ? `Photo ${index + 1}` : `Video ${index + 1}`),
         thumbnail: entry.thumbnail ?? info.thumbnail ?? "",
         duration: entry.duration ?? 0,
         source: entrySource,
         platform: entryPlatform,
+        videoUrl: entryDirectVideoUrl,
       };
 
       const slideUrl =
@@ -102,12 +104,14 @@ export async function analyzeUrl(
   console.log(`[Extractor] Raw info received: ${rawFormatsCount} raw formats found.`);
   console.log(`[Extractor] Detected Video: "${info.title}" | Duration: ${info.duration ?? 0}s`);
 
+  const directVideoUrl = info.url && info.url.startsWith("http") && !/\.(jpg|jpeg|png|webp)($|\?)/i.test(info.url) ? info.url : (info.formats?.find(f => f.url && f.url.startsWith("http") && f.vcodec && f.vcodec !== "none")?.url);
   const videoInfo: VideoInfo = {
     title: info.title,
     thumbnail: info.thumbnail ?? "",
     duration: info.duration ?? 0,
     source: mainSource,
     platform: mainPlatform,
+    videoUrl: directVideoUrl,
   };
 
   const response: AnalyzeResponse = {

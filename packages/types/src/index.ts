@@ -21,6 +21,7 @@ export interface VideoInfo {
   source: string; // domain
   platform?: PlatformType;
   requiresAgeConsent?: boolean;
+  videoUrl?: string;
 }
 
 export interface FormatOption {

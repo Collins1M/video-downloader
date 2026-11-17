@@ -76,7 +76,7 @@ async function bootstrap() {
             "Origin",
             "Accept",
         ],
-        exposedHeaders: ["set-cookie"],
+        exposedHeaders: ["set-cookie", "Content-Disposition", "Content-Length", "Content-Type"],
     });
     const port = process.env.PORT ? Number(process.env.PORT) : 4000;
     await app.listen(port);
