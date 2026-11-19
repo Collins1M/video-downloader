@@ -3,18 +3,22 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   type MessageEvent,
   Param,
   Post,
+  Query,
+  Req,
   Res,
   Sse,
   UseGuards,
 } from "@nestjs/common";
 import { SkipThrottle, Throttle } from "@nestjs/throttler";
 import { ApiTags, ApiOperation, ApiResponse, ApiParam, ApiProduces } from "@nestjs/swagger";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import type { Observable } from "rxjs";
 import { createReadStream, promises as fs } from "node:fs";
+import { Readable } from "node:stream";
 import { extname } from "node:path";
 import type {
   AnalyzeResponse,
@@ -22,6 +26,7 @@ import type {
   JobStatusResponse,
 } from "@video-downloader/types";
 import { VideoService } from "./video.service";
+import { MediaPreviewService } from "./media-preview.service";
 import { AnalyzeRequestDto } from "./dto/analyze-request.dto";
 import { CreateDownloadRequestDto } from "./dto/create-download-request.dto";
 import { ClientIp } from "../common/security/client-ip.decorator";
@@ -43,7 +48,10 @@ const CONTENT_TYPES: Record<string, string> = {
 @ApiTags("video")
 @Controller("video")
 export class VideoController {
-  constructor(private readonly videoService: VideoService) { }
+  constructor(
+    private readonly videoService: VideoService,
+    private readonly previewService: MediaPreviewService,
+  ) { }
 
   @Post("analyze")
   @SkipThrottle({ download: true, polling: true })
@@ -62,6 +70,53 @@ export class VideoController {
   @ApiResponse({ status: 429, description: "Rate limit exceeded for this tier." })
   analyze(@Body() dto: AnalyzeRequestDto): Promise<AnalyzeResponse> {
     return this.videoService.analyze(dto.url, dto.ageConsent);
+  }
+
+  @Get("preview")
+  // Seeking issues many Range requests; use the generous polling bucket, not the analyze one.
+  @SkipThrottle({ general: true, download: true })
+  @Throttle({ polling: {} })
+  @ApiOperation({
+    summary: "Relay a media URL (from /analyze) so the browser can play it in the preview modal",
+    description:
+      "Streams video/audio from the original CDN with the headers it expects, supports Range requests. " +
+      "SSRF-validated on every redirect hop; refuses anything that isn't video/audio.",
+  })
+  @ApiResponse({ status: 200, description: "Media stream." })
+  @ApiResponse({ status: 206, description: "Partial media stream (Range request)." })
+  @ApiResponse({ status: 400, description: "Missing or unsafe url." })
+  @ApiResponse({ status: 404, description: "The upstream media couldn't be fetched." })
+  @ApiResponse({ status: 422, description: "The upstream resource isn't playable media." })
+  async preview(
+    @Query("url") url: string,
+    @Headers("range") range: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    const upstream = await this.previewService.open(url, range);
+
+    res.status(upstream.status);
+    for (const [name, value] of Object.entries(upstream.headers)) res.setHeader(name, value);
+    res.setHeader("Accept-Ranges", upstream.headers["accept-ranges"] ?? "bytes");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+
+    if (upstream.text !== undefined) {
+      res.removeHeader("Accept-Ranges");
+      res.setHeader("Cache-Control", "no-store");
+      res.send(upstream.text);
+      return;
+    }
+
+    const body = Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream);
+    const stop = () => {
+      upstream.abort();
+      body.destroy();
+    };
+    req.on("close", stop);
+    body.on("error", () => res.end());
+    body.pipe(res);
   }
 
   @Post("download")
@@ -87,7 +142,7 @@ export class VideoController {
     @SessionId() sessionId: string,
     @RequestId() requestId: string | undefined,
   ): Promise<CreateDownloadResponse> {
-    return this.videoService.createDownload(dto.url, dto.formatId, ip, sessionId, requestId);
+    return this.videoService.createDownload(dto.url, dto.formatId, ip, sessionId, requestId, dto.ageConsent);
   }
 
   @Get("jobs/:id")

@@ -22,6 +22,8 @@ export interface VideoInfo {
   platform?: PlatformType;
   requiresAgeConsent?: boolean;
   videoUrl?: string;
+  /** How `videoUrl` must be played: "file" = <video src>, "hls" = via hls.js. */
+  previewKind?: "file" | "hls";
 }
 
 export interface FormatOption {
@@ -59,6 +61,8 @@ export interface AnalyzeResponse {
 export interface CreateDownloadRequest {
   url: string;
   formatId: string;
+  /** Set when the user already confirmed the age-gate prompt during analyze. */
+  ageConsent?: boolean;
 }
 
 export interface CreateDownloadResponse {
@@ -88,6 +92,8 @@ export interface ApiErrorResponse {
     | "JOB_NOT_READY"
     | "FILE_EXPIRED"
     | "AGE_VERIFICATION_REQUIRED"
+    | "AUTHENTICATION_REQUIRED"
+    | "SOURCE_BLOCKED"
     | "INTERNAL_ERROR";
 }
 
@@ -105,6 +111,8 @@ export interface VideoProcessingJobData {
   formatId: string;
   /** The API request id that created this job (Phase 12 correlation — see apps/api's pino-http request logging). Lets an operator trace a browser request through api logs, the queue, and worker logs as one thread. */
   requestId?: string;
+  /** Carried from the analyze step so age-gated downloads reach the extractor with consent. */
+  ageConsent?: boolean;
 }
 
 // --- Admin dashboard (Phase 8) ---

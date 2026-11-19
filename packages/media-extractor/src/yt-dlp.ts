@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import * as crypto from "node:crypto";
+import { hasVideoFormats } from "./format-mapper";
 import {
   UnsupportedSourceError,
   VideoUnavailableError,
@@ -10,6 +11,7 @@ import {
   ExtractionFailedError,
   AuthenticationRequiredError,
   AgeConsentRequiredError,
+  SourceBlockedError,
 } from "./errors";
 
 export interface RunYtDlpOptions {
@@ -20,43 +22,90 @@ export interface RunYtDlpOptions {
 }
 
 
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+
 /**
- * Core arguments to bypass bot detection and 403 Forbidden errors.
- * --impersonate chrome: mimics a real browser's TLS fingerprint and headers.
- * NOTE: Requires `curl-cffi` to be installed in the Python environment.
+ * Browser impersonation (`--impersonate chrome`) needs yt-dlp's optional `curl-cffi`
+ * dependency. Passing the flag WITHOUT it makes yt-dlp abort on every single request
+ * ("Impersonate target ... is not available"), which used to surface as a 500 for
+ * every site, login-free ones included. So we probe once and only use it when it works.
+ * Set YT_DLP_IMPERSONATE=off to disable it explicitly.
  */
-const STEALTH_ARGS = [
-  "--impersonate",
-  "chrome",
-  "--user-agent",
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-  "--add-header",
-  "Accept-Language: en-US,en;q=0.9",
-  "--add-header",
-  "Sec-Fetch-Mode: navigate",
-  "--add-header",
-  "Sec-Fetch-Site: cross-site",
-  "--add-header",
-  "Sec-Fetch-Dest: document",
-  "--no-check-certificates",
-];
+let impersonationSupport: Promise<boolean> | undefined;
+
+export function isImpersonationAvailable(): Promise<boolean> {
+  if (process.env.YT_DLP_IMPERSONATE?.toLowerCase() === "off") return Promise.resolve(false);
+  impersonationSupport ??= new Promise<boolean>((resolve) => {
+    try {
+      execFile("yt-dlp", ["--list-impersonate-targets"], { timeout: 15_000 }, (error, stdout, stderr) => {
+        if (error) {
+          console.warn(`[YtDlp] Could not list impersonate targets (${error.message}); impersonation disabled.`);
+          resolve(false);
+          return;
+        }
+        const rows = `${stdout ?? ""}\n${stderr ?? ""}`.toLowerCase().split("\n");
+        const usable = rows.some((row) => row.includes("chrome") && !row.includes("unavailable"));
+        console.log(`[YtDlp] Browser impersonation ${usable ? "available" : "unavailable (install curl-cffi to enable)"}`);
+        resolve(usable);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+  return impersonationSupport;
+}
+
+/** Test hook: forget the cached impersonation probe. */
+export function resetImpersonationProbe(): void {
+  impersonationSupport = undefined;
+}
 
 export function sanitizeUrl(inputUrl: string): string {
   const match = /https?:\/\/[^\s]+/i.exec(inputUrl.trim());
   return match ? match[0] : inputUrl.trim();
 }
 
-export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promise<string> {
-  const rawUrl = args[args.length - 1];
-  const url = sanitizeUrl(rawUrl);
-  args[args.length - 1] = url;
-  const finalArgs = [...STEALTH_ARGS];
+/**
+ * TLS certificates are verified by default. Set YT_DLP_INSECURE_TLS=1 only for a network that
+ * intercepts HTTPS with its own CA (corporate proxy) - it disables verification for ALL requests.
+ */
+export function tlsArgs(): string[] {
+  return process.env.YT_DLP_INSECURE_TLS === "1" ? ["--no-check-certificates"] : [];
+}
 
-  if (options.ageConsent) {
+type StealthMode = "impersonate" | "headers" | "plain";
+
+/**
+ * Builds the final yt-dlp argv.
+ *  - impersonate: real-browser TLS fingerprint (the UA/headers come from the impersonation).
+ *  - headers:     plain yt-dlp with a desktop UA (no curl-cffi available).
+ *  - plain:       yt-dlp defaults only. Last-resort retry: some sites choke on spoofed headers.
+ * We deliberately do NOT send Sec-Fetch-* headers: they describe a top-level navigation and
+ * break the XHR/media requests yt-dlp makes after the first page load.
+ */
+function buildYtDlpArgs(
+  args: string[],
+  url: string,
+  mode: StealthMode,
+  opts: { ageConsent?: boolean; cookiesFile?: string },
+): string[] {
+  const finalArgs: string[] = [];
+
+  if (mode === "impersonate") {
+    finalArgs.push("--impersonate", "chrome");
+  } else if (mode === "headers") {
+    finalArgs.push("--user-agent", BROWSER_UA);
+  }
+  if (mode !== "plain") {
+    finalArgs.push("--add-header", "Accept-Language: en-US,en;q=0.9", ...tlsArgs());
+  }
+
+  if (opts.ageConsent) {
     finalArgs.push("--age-limit", "99");
   }
 
-  // Instagram Web API stealth headers
+  // Instagram Web API headers
   if (url && (url.includes("instagram.com") || url.includes("instagr.am"))) {
     finalArgs.push("--add-header", "X-IG-App-ID: 936619743392459");
     finalArgs.push("--add-header", "X-ASBD-ID: 198387");
@@ -73,93 +122,174 @@ export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promis
   if (url?.startsWith("http")) {
     finalArgs.unshift("--referer", url);
   }
+  if (opts.cookiesFile) {
+    finalArgs.unshift("--cookies", opts.cookiesFile);
+  }
+  return finalArgs;
+}
 
-  const tempCookiesPath = await ensureCookieFile(url, options.cookiesPath, options.ageConsent);
-  if (tempCookiesPath) {
-    finalArgs.unshift("--cookies", tempCookiesPath);
+const ADULT_HOST_RE = /pornhub|xvideos|xhamster|redtube|youporn|xnxx/i;
+
+/**
+ * Maps yt-dlp's stderr to one of our typed errors. Shared by the info and the
+ * download code paths so they can never disagree again (previously only the
+ * download path could ever raise AuthenticationRequiredError, and generic
+ * phrases like "redirection detected" were treated as an age gate on every site).
+ *
+ * ORDER MATTERS: bot-checks must be matched before the generic "sign in" login rule.
+ */
+export function classifyYtDlpFailure(stderr: string, ctx: { url?: string; ageConsent?: boolean } = {}): Error {
+  const lower = (stderr ?? "").toLowerCase();
+  const has = (...needles: string[]) => needles.some((n) => lower.includes(n));
+  const detail = stderr;
+
+  if (has("unsupported url")) return new UnsupportedSourceError(detail);
+
+  // Anti-bot / rate limiting / datacenter-IP blocks: the content is public, WE are blocked.
+  if (
+    has(
+      "not a bot",
+      "http error 429",
+      "too many requests",
+      "captcha",
+      "http error 403",
+      "403: forbidden",
+      "cloudflare",
+      "rate-limit",
+      "rate limit",
+    )
+  ) {
+    return new SourceBlockedError(detail);
   }
 
+  // Age gates
+  const ageGate =
+    has("sign in to confirm your age", "confirm your age", "age-restricted", "age restricted", "age verification") ||
+    has("isn't available to everyone", "can't be seen by certain audiences", "certain audiences") ||
+    (has("redirection detected") && ADULT_HOST_RE.test(ctx.url ?? ""));
+  if (ageGate) {
+    // First pass: ask the user for consent. If consent was already given and it still
+    // fails, the platform really wants an authenticated session.
+    return ctx.ageConsent ? new AuthenticationRequiredError(detail) : new AgeConsentRequiredError(detail);
+  }
+
+  if (has("private video")) return new VideoUnavailableError(detail);
+
+  // Genuine login walls
+  if (
+    has(
+      "login required",
+      "log in to",
+      "you need to log in",
+      "need to log in",
+      "sign in to",
+      "use --cookies",
+      "--cookies-from-browser",
+      "requires authentication",
+      "authentication required",
+      "require login",
+      "requires login",
+    )
+  ) {
+    return new AuthenticationRequiredError(detail);
+  }
+
+  if (
+    has(
+      "video unavailable",
+      "this video is unavailable",
+      "this video is not available",
+      "content isn't available",
+      "content is not available",
+      "model is in a private show",
+      "room is currently offline",
+      "no video could be found in this tweet",
+      "http error 404",
+      "has been removed",
+      "has been deleted",
+      "does not exist",
+      "not available in your country",
+      "geo restrict",
+      "geo-restrict",
+      "blocked it in your country",
+    )
+  ) {
+    return new VideoUnavailableError(detail);
+  }
+
+  return new ExtractionFailedError(detail);
+}
+
+function execYtDlpOnce(
+  finalArgs: string[],
+  options: { timeoutMs: number; maxBufferBytes?: number },
+  ctx: { url: string; ageConsent?: boolean },
+): Promise<string> {
   const startTime = Date.now();
   console.log(`[YtDlp] Executing: yt-dlp ${finalArgs.join(" ")}`);
 
+  return new Promise<string>((resolvePromise, reject) => {
+    execFile(
+      "yt-dlp",
+      finalArgs,
+      {
+        timeout: options.timeoutMs,
+        maxBuffer: options.maxBufferBytes ?? 20 * 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        const duration = Date.now() - startTime;
+        console.log(`[YtDlp] Finished in ${duration}ms`);
+
+        if (!error) {
+          resolvePromise(stdout);
+          return;
+        }
+
+        console.error(`[YtDlp] Command failed after ${duration}ms:`, stderr);
+
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          console.error("[YtDlp] The yt-dlp binary was not found on PATH. Install it (pip install yt-dlp).");
+          reject(new ExtractionFailedError("yt-dlp is not installed or not on PATH"));
+          return;
+        }
+
+        if ((error as { killed?: boolean }).killed || error.signal === "SIGTERM") {
+          reject(new ExtractionTimeoutError(stderr));
+          return;
+        }
+
+        reject(classifyYtDlpFailure(stderr, ctx));
+      },
+    );
+  });
+}
+
+export async function runYtDlp(args: string[], options: RunYtDlpOptions): Promise<string> {
+  const rawUrl = args[args.length - 1];
+  const url = sanitizeUrl(rawUrl);
+  args[args.length - 1] = url;
+
+  const tempCookiesPath = await ensureCookieFile(url, options.cookiesPath, options.ageConsent);
+  const startedAt = Date.now();
+  const ctx = { url, ageConsent: options.ageConsent };
+
   try {
-    const stdout = await new Promise<string>((resolvePromise, reject) => {
-      execFile(
-        "yt-dlp",
-        finalArgs,
-        {
-          timeout: options.timeoutMs,
-          maxBuffer: options.maxBufferBytes ?? 20 * 1024 * 1024,
-        },
-        (error, stdout, stderr) => {
-          const duration = Date.now() - startTime;
-          console.log(`[YtDlp] Finished in ${duration}ms`);
-
-          if (!error) {
-            resolvePromise(stdout);
-            return;
-          }
-
-          console.error(`[YtDlp] Command failed after ${duration}ms:`, stderr);
-
-          if ((error as { killed?: boolean }).killed || error.signal === "SIGTERM") {
-            reject(new ExtractionTimeoutError(stderr));
-            return;
-          }
-
-          const lowerStderr = stderr.toLowerCase();
-          if (lowerStderr.includes("unsupported url")) {
-            reject(new UnsupportedSourceError(stderr));
-            return;
-          }
-
-          // If ageConsent was NOT passed yet, signal to prompt for age consent first
-          if (!options.ageConsent) {
-            if (
-              lowerStderr.includes("sign in to confirm your age") ||
-              lowerStderr.includes("confirm your age") ||
-              lowerStderr.includes("age-restricted") ||
-              lowerStderr.includes("can't be seen by certain audiences") ||
-              lowerStderr.includes("isn't available to everyone") ||
-              lowerStderr.includes("redirection detected") ||
-              lowerStderr.includes("require login")
-            ) {
-              reject(new AgeConsentRequiredError(stderr));
-              return;
-            }
-          }
-
-          // If ageConsent WAS passed and content is still restricted to logged-in/private audiences,
-          // then Instagram/platform strictly requires a logged-in account or is unavailable.
-          if (
-            lowerStderr.includes("you need to log in") ||
-            lowerStderr.includes("use --cookies") ||
-            lowerStderr.includes("isn't available to everyone") ||
-            lowerStderr.includes("can't be seen by certain audiences") ||
-            lowerStderr.includes("redirection detected")
-          ) {
-            reject(new VideoUnavailableError(stderr));
-            return;
-          }
-
-          if (
-            lowerStderr.includes("video unavailable") ||
-            lowerStderr.includes("private video") ||
-            lowerStderr.includes("this video is unavailable") ||
-            lowerStderr.includes("content isn't available") ||
-            lowerStderr.includes("model is in a private show") ||
-            lowerStderr.includes("room is currently offline") ||
-            lowerStderr.includes("no video could be found in this tweet")
-          ) {
-            reject(new VideoUnavailableError(stderr));
-            return;
-          }
-
-          reject(new ExtractionFailedError(stderr));
-        },
-      );
-    });
-    return stdout;
+    const mode: StealthMode = (await isImpersonationAvailable()) ? "impersonate" : "headers";
+    const firstArgs = buildYtDlpArgs(args, url, mode, { ageConsent: options.ageConsent, cookiesFile: tempCookiesPath });
+    try {
+      return await execYtDlpOnce(firstArgs, options, ctx);
+    } catch (err) {
+      // An unclassified failure may be caused by our spoofed headers/impersonation
+      // itself (the site works fine with stock yt-dlp). Retry once, plain, if there is
+      // enough of the time budget left.
+      const remaining = options.timeoutMs - (Date.now() - startedAt);
+      if (err instanceof ExtractionFailedError && remaining > 10_000) {
+        console.warn("[YtDlp] Unclassified failure; retrying once without custom headers/impersonation");
+        const plainArgs = buildYtDlpArgs(args, url, "plain", { ageConsent: options.ageConsent, cookiesFile: tempCookiesPath });
+        return await execYtDlpOnce(plainArgs, { ...options, timeoutMs: remaining }, ctx);
+      }
+      throw err;
+    }
   } finally {
     if (tempCookiesPath) {
       await fs.unlink(tempCookiesPath).catch((err) => {
@@ -228,7 +358,7 @@ export async function fetchYtDlpInfo(
     };
   }
 
-  const args = ["--dump-single-json", "--no-warnings", "--no-check-certificates", "--ignore-no-formats-error"];
+  const args = ["--dump-single-json", "--no-warnings", ...tlsArgs(), "--ignore-no-formats-error"];
   if (!allowPlaylist) {
     args.push("--no-playlist");
   }
@@ -245,11 +375,22 @@ export async function fetchYtDlpInfo(
     }
     console.log(`[YtDlp] Successfully parsed JSON for ${info.id || info.title}. Type: ${info._type ?? 'single'}`);
 
+    // yt-dlp often leaves `duration` null (HLS, some CDNs...). Recover it from the other
+    // fields it provides so the UI doesn't show "--:--" / treat the video as a photo.
+    const applyDuration = (e: YtDlpInfo) => {
+      const d = resolveDuration(e);
+      if (d !== undefined) e.duration = d;
+    };
+    applyDuration(info);
+    info.entries?.forEach(applyDuration);
+
     // If entries or single media has no video formats (e.g. Instagram image posts/carousels),
     // normalize and extract the maximum resolution uncropped original image from thumbnails
     const normalizeImageEntry = (entry: YtDlpInfo, index?: number) => {
-      const hasVideoFormats = entry.formats?.some((f) => f.vcodec && f.vcodec !== "none" && f.vcodec !== "gif");
-      if (!hasVideoFormats) {
+      // Many extractors omit vcodec (direct links, HLS...). Judge by codec, extension, protocol
+      // and duration so real videos are never rewritten into "image posts".
+      const looksLikeVideo = hasVideoFormats(entry) || (entry.duration ?? 0) > 0;
+      if (!looksLikeVideo) {
         let bestThumbUrl = entry.thumbnail;
         let bestWidth = 1080;
         let bestHeight = 1080;
@@ -1079,29 +1220,12 @@ export async function runYtDlpWithProgress(
   options: RunYtDlpOptions,
   onProgress?: (percent: number) => void,
 ): Promise<string> {
-  const url = args[args.length - 1];
-  const finalArgs = [...STEALTH_ARGS];
-
-  if (options.ageConsent) {
-    finalArgs.push("--age-limit", "99");
-  }
-
-  if (url && (url.includes("instagram.com") || url.includes("instagr.am"))) {
-    finalArgs.push("--add-header", "X-IG-App-ID: 936619743392459");
-    finalArgs.push("--add-header", "X-ASBD-ID: 198387");
-    finalArgs.push("--add-header", "X-IG-WWW-Claim: 0");
-  }
-
-  finalArgs.push(...args);
-
-  if (url?.startsWith("http")) {
-    finalArgs.unshift("--referer", url);
-  }
+  const url = sanitizeUrl(args[args.length - 1]);
+  args[args.length - 1] = url;
 
   const tempCookiesPath = await ensureCookieFile(url, options.cookiesPath, options.ageConsent);
-  if (tempCookiesPath) {
-    finalArgs.unshift("--cookies", tempCookiesPath);
-  }
+  const mode: StealthMode = (await isImpersonationAvailable()) ? "impersonate" : "headers";
+  const finalArgs = buildYtDlpArgs(args, url, mode, { ageConsent: options.ageConsent, cookiesFile: tempCookiesPath });
 
   const startTime = Date.now();
   console.log(`[YtDlp] Executing with progress: yt-dlp ${finalArgs.join(" ")}`);
@@ -1165,51 +1289,7 @@ export async function runYtDlpWithProgress(
           return;
         }
 
-        const lowerStderr = stderrData.toLowerCase();
-        if (lowerStderr.includes("unsupported url")) {
-          reject(new UnsupportedSourceError(stderrData));
-          return;
-        }
-
-        if (!options.ageConsent) {
-          if (
-            lowerStderr.includes("sign in to confirm your age") ||
-            lowerStderr.includes("confirm your age") ||
-            lowerStderr.includes("age-restricted") ||
-            lowerStderr.includes("can't be seen by certain audiences") ||
-            lowerStderr.includes("isn't available to everyone") ||
-            lowerStderr.includes("redirection detected") ||
-            lowerStderr.includes("require login")
-          ) {
-            reject(new AgeConsentRequiredError(stderrData));
-            return;
-          }
-        }
-
-        if (
-          lowerStderr.includes("you need to log in") ||
-          lowerStderr.includes("use --cookies") ||
-          lowerStderr.includes("isn't available to everyone") ||
-          lowerStderr.includes("can't be seen by certain audiences")
-        ) {
-          reject(new AuthenticationRequiredError(stderrData));
-          return;
-        }
-
-        if (
-          lowerStderr.includes("video unavailable") ||
-          lowerStderr.includes("private video") ||
-          lowerStderr.includes("this video is unavailable") ||
-          lowerStderr.includes("content isn't available") ||
-          lowerStderr.includes("redirection detected") ||
-          lowerStderr.includes("model is in a private show") ||
-          lowerStderr.includes("room is currently offline")
-        ) {
-          reject(new VideoUnavailableError(stderrData));
-          return;
-        }
-
-        reject(new ExtractionFailedError(stderrData));
+        reject(classifyYtDlpFailure(stderrData, { url, ageConsent: options.ageConsent }));
       });
     });
   } finally {
@@ -1243,7 +1323,7 @@ export async function fetchYtDlpFormat(
     "--newline",
     "--no-warnings",
     "--no-playlist",
-    "--no-check-certificates",
+    ...tlsArgs(),
     "--no-part",
     "--retries",
     "10",
@@ -1268,6 +1348,10 @@ export async function fetchYtDlpFormat(
 export interface YtDlpFormat {
   format_id: string;
   ext: string;
+  duration?: number | null;
+  fragments?: Array<{ url?: string; path?: string; duration?: number }> | null;
+  manifest_url?: string;
+  format_note?: string;
   height?: number | null;
   width?: number | null;
   vcodec?: string;
@@ -1302,8 +1386,43 @@ export interface YtDlpInfo {
   extractor_key?: string;
   extractor?: string;
   uploader?: string;
+  duration_string?: string;
+  is_live?: boolean | null;
+  live_status?: string | null;
+  ext?: string;
+  requested_formats?: YtDlpFormat[] | null;
   _type?: string;
   entries?: YtDlpInfo[];
   formats?: YtDlpFormat[];
   age_limit?: number;
+}
+
+function parseClockString(value: string): number | undefined {
+  const parts = value.trim().split(":").map(Number);
+  if (parts.length === 0 || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+  const seconds = parts.reduce((acc, n) => acc * 60 + n, 0);
+  return seconds > 0 ? seconds : undefined;
+}
+
+/**
+ * Best-effort media duration in seconds. Order: explicit `duration`, `duration_string`,
+ * per-format `duration`, then the sum of HLS/DASH fragment durations.
+ */
+export function resolveDuration(info: YtDlpInfo): number | undefined {
+  if (typeof info.duration === "number" && Number.isFinite(info.duration) && info.duration > 0) {
+    return info.duration;
+  }
+  if (typeof info.duration_string === "string") {
+    const parsed = parseClockString(info.duration_string);
+    if (parsed) return parsed;
+  }
+  let best = 0;
+  for (const f of [...(info.formats ?? []), ...(info.requested_formats ?? [])]) {
+    if (typeof f.duration === "number" && f.duration > best) best = f.duration;
+    if (Array.isArray(f.fragments)) {
+      const sum = f.fragments.reduce((acc, fr) => acc + (typeof fr.duration === "number" ? fr.duration : 0), 0);
+      if (sum > best) best = sum;
+    }
+  }
+  return best > 0 ? Math.round(best) : undefined;
 }

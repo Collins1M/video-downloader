@@ -6,9 +6,16 @@ vi.mock("node:child_process", () => ({
   execFile: (...args: unknown[]) => execFileMock(...args),
 }));
 
-const { runYtDlp, fetchYtDlpInfo } = await import("./yt-dlp");
-const { UnsupportedSourceError, VideoUnavailableError, ExtractionTimeoutError, ExtractionFailedError } =
-  await import("./errors");
+const { runYtDlp, fetchYtDlpInfo, classifyYtDlpFailure, resolveDuration, resetImpersonationProbe } = await import("./yt-dlp");
+const {
+  UnsupportedSourceError,
+  VideoUnavailableError,
+  ExtractionTimeoutError,
+  ExtractionFailedError,
+  AgeConsentRequiredError,
+  AuthenticationRequiredError,
+  SourceBlockedError,
+} = await import("./errors");
 
 function mockExecResult(error: (Error & { killed?: boolean; signal?: string }) | null, stdout = "", stderr = "") {
   execFileMock.mockImplementation((_cmd, _args, _opts, callback) => {
@@ -89,11 +96,132 @@ describe("fetchYtDlpInfo", () => {
     mockExecResult(null, JSON.stringify({ id: "x", title: "t", formats: [] }), "");
     await fetchYtDlpInfo("https://example.com/video?x=1&y=2", 5000);
 
-    const [command, args] = execFileMock.mock.calls[0];
+    const call = execFileMock.mock.calls.find((c) => (c[1] as string[]).includes("--dump-single-json"));
+    expect(call).toBeDefined();
+    const [command, args] = call as [string, string[]];
     expect(command).toBe("yt-dlp");
     expect(args).toContain("--");
     // The URL is its own argv entry, not merged into another flag —
     // this is what prevents flag/shell injection via a crafted URL.
     expect(args[args.length - 1]).toBe("https://example.com/video?x=1&y=2");
+  });
+});
+
+describe("classifyYtDlpFailure", () => {
+  it("treats YouTube's bot check as SourceBlocked, not as a login wall", () => {
+    const e = classifyYtDlpFailure("ERROR: Sign in to confirm you\u2019re not a bot", {});
+    expect(e).toBeInstanceOf(SourceBlockedError);
+  });
+
+  it("asks for age consent first, then reports auth if consent was already given", () => {
+    const msg = "ERROR: Sign in to confirm your age";
+    expect(classifyYtDlpFailure(msg, { ageConsent: false })).toBeInstanceOf(AgeConsentRequiredError);
+    expect(classifyYtDlpFailure(msg, { ageConsent: true })).toBeInstanceOf(AuthenticationRequiredError);
+  });
+
+  it("only treats 'redirection detected' as an age gate on adult hosts", () => {
+    const msg = "WARNING: Redirection detected";
+    expect(classifyYtDlpFailure(msg, { url: "https://www.pornhub.com/view_video.php?viewkey=x" })).toBeInstanceOf(
+      AgeConsentRequiredError,
+    );
+    expect(classifyYtDlpFailure(msg, { url: "https://example.com/v/1" })).toBeInstanceOf(ExtractionFailedError);
+  });
+
+  it("reports real login walls as AuthenticationRequired", () => {
+    expect(classifyYtDlpFailure("ERROR: login required; use --cookies", {})).toBeInstanceOf(AuthenticationRequiredError);
+  });
+
+  it("does not turn an unrecognised failure into a login error", () => {
+    expect(classifyYtDlpFailure("ERROR: Unable to extract video data", {})).toBeInstanceOf(ExtractionFailedError);
+  });
+});
+
+describe("runYtDlp impersonation", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    resetImpersonationProbe();
+  });
+
+  it("does NOT pass --impersonate when curl-cffi support is missing (it broke every request)", async () => {
+    execFileMock.mockImplementation((_cmd, args: string[], _opts, cb) => {
+      if (args.includes("--list-impersonate-targets")) cb(null, "Chrome  -  curl_cffi (unavailable)", "");
+      else cb(null, "{}", "");
+    });
+    await runYtDlp(["--dump-single-json", "--", "https://example.com/v"], { timeoutMs: 1000 });
+    const real = execFileMock.mock.calls.find((c) => !(c[1] as string[]).includes("--list-impersonate-targets"));
+    expect(real![1]).not.toContain("--impersonate");
+  });
+
+  it("passes --impersonate when it is available", async () => {
+    execFileMock.mockImplementation((_cmd, args: string[], _opts, cb) => {
+      if (args.includes("--list-impersonate-targets")) cb(null, "Chrome  -  curl_cffi", "");
+      else cb(null, "{}", "");
+    });
+    await runYtDlp(["--dump-single-json", "--", "https://example.com/v"], { timeoutMs: 1000 });
+    const real = execFileMock.mock.calls.find((c) => !(c[1] as string[]).includes("--list-impersonate-targets"));
+    expect(real![1]).toContain("--impersonate");
+  });
+
+  it("retries once without custom headers when the first attempt fails unclassified", async () => {
+    let extractionCalls = 0;
+    execFileMock.mockImplementation((_cmd, args: string[], _opts, cb) => {
+      if (args.includes("--list-impersonate-targets")) return cb(new Error("no"), "", "");
+      extractionCalls += 1;
+      if (extractionCalls === 1) return cb(new Error("exit 1"), "", "ERROR: weird failure");
+      return cb(null, '{"ok":true}', "");
+    });
+    await expect(runYtDlp(["--dump-single-json", "--", "https://example.com/v"], { timeoutMs: 60_000 })).resolves.toBe(
+      '{"ok":true}',
+    );
+    expect(extractionCalls).toBe(2);
+  });
+});
+
+describe("resolveDuration", () => {
+  it("prefers explicit duration, then duration_string, then format/fragment durations", () => {
+    expect(resolveDuration({ id: "a", title: "t", duration: 42 })).toBe(42);
+    expect(resolveDuration({ id: "a", title: "t", duration: undefined, duration_string: "1:02:03" })).toBe(3723);
+    expect(
+      resolveDuration({ id: "a", title: "t", formats: [{ format_id: "x", ext: "mp4", duration: 90.4 }] }),
+    ).toBe(90);
+    expect(
+      resolveDuration({
+        id: "a",
+        title: "t",
+        formats: [{ format_id: "hls", ext: "mp4", fragments: [{ duration: 10 }, { duration: 5.5 }] }],
+      }),
+    ).toBe(16);
+    expect(resolveDuration({ id: "a", title: "t" })).toBeUndefined();
+  });
+
+  it("fetchYtDlpInfo fills in a missing duration from duration_string", async () => {
+    execFileMock.mockReset();
+    mockExecResult(null, JSON.stringify({ id: "x", title: "T", duration: null, duration_string: "2:05", formats: [] }), "");
+    const info = await fetchYtDlpInfo("https://example.com/video", 5000);
+    expect(info.duration).toBe(125);
+  });
+});
+
+describe("TLS verification", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+    resetImpersonationProbe();
+    delete process.env.YT_DLP_INSECURE_TLS;
+  });
+
+  it("verifies certificates by default", async () => {
+    mockExecResult(null, JSON.stringify({ id: "x", title: "t", formats: [] }), "");
+    await fetchYtDlpInfo("https://example.com/video", 5000);
+    const call = execFileMock.mock.calls.find((c) => (c[1] as string[]).includes("--dump-single-json"));
+    expect(call![1]).not.toContain("--no-check-certificates");
+  });
+
+  it("only disables verification when YT_DLP_INSECURE_TLS=1", async () => {
+    process.env.YT_DLP_INSECURE_TLS = "1";
+    mockExecResult(null, JSON.stringify({ id: "x", title: "t", formats: [] }), "");
+    await fetchYtDlpInfo("https://example.com/video", 5000);
+    const call = execFileMock.mock.calls.find((c) => (c[1] as string[]).includes("--dump-single-json"));
+    expect(call![1]).toContain("--no-check-certificates");
+    delete process.env.YT_DLP_INSECURE_TLS;
   });
 });

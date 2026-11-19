@@ -65,9 +65,14 @@ function pickBestVideoFormat(candidates: YtDlpFormat[]): YtDlpFormat | undefined
   });
 }
 
+function isAudioExtension(ext?: string): boolean {
+  return ["m4a", "mp3", "aac", "opus", "ogg", "oga", "wav", "flac", "weba"].includes((ext ?? "").toLowerCase());
+}
+
 function isVideoCandidate(f: YtDlpFormat): boolean {
   if (f.vcodec === "none" || f.vcodec === "gif") return false;
   if (f.vcodec && f.vcodec !== "none") return true;
+  if (!f.vcodec && isAudioExtension(f.ext)) return false;
   if (f.ext && isVideoExtension(f.ext)) return true;
   if ((f.height ?? 0) > 0) return true;
   if (f.format_id && /(\d{3,4})p?/i.test(f.format_id)) return true;
@@ -231,10 +236,13 @@ export function buildFormatOptions(info: YtDlpInfo): FormatOption[] {
         ["jpg", "jpeg", "png", "webp"].includes(f.ext?.toLowerCase() ?? "")),
   );
 
+  // A video whose `duration` is missing must NOT be classed as a photo (it used to get an
+  // extra "image" download option and the "Photo" badge).
   const isImagePost =
-    imageFormat ||
+    !hasVideoFormats(info) &&
+    (imageFormat ||
     (rawFormats.length === 0 && info.url) ||
-    (!info.duration && (info.thumbnail || (info.thumbnails && info.thumbnails.length > 0)));
+    (!info.duration && (info.thumbnail || (info.thumbnails && info.thumbnails.length > 0))));
 
   if (isImagePost) {
     options.push({
@@ -400,4 +408,93 @@ export function resolveFormatTarget(info: YtDlpInfo, formatId: string): Resolved
   }
 
   throw new FormatNotFoundError();
+}
+
+/** True when the item has at least one format that is (or very likely is) a video stream. */
+export function hasVideoFormats(info: { formats?: YtDlpFormat[] | null }): boolean {
+  return (info.formats ?? []).some((f) => isVideoCandidate(f));
+}
+
+const MANIFEST_RE = /\.(m3u8|mpd)(\?|$)/i;
+const IMAGE_RE = /\.(jpg|jpeg|png|webp|gif|avif)(\?|$)/i;
+
+function isHttpUrl(u?: string | null): u is string {
+  return typeof u === "string" && /^https?:\/\//i.test(u);
+}
+
+function isStreamingManifest(f: YtDlpFormat): boolean {
+  return /m3u8|dash|f4m|ism/i.test(f.protocol ?? "") || MANIFEST_RE.test(f.url ?? "");
+}
+
+function isBrowserPlayableExt(ext?: string): boolean {
+  return ["mp4", "m4v", "mov", "webm"].includes((ext ?? "").toLowerCase());
+}
+
+export interface PreviewSource {
+  url: string;
+  /** "file": progressive mp4/webm for <video src>. "hls": m3u8 playlist (needs hls.js outside Safari). */
+  kind: "file" | "hls";
+}
+
+function isHlsFormat(f: YtDlpFormat): boolean {
+  return /m3u8/i.test(f.protocol ?? "") || /\.m3u8(\?|$)/i.test(f.url ?? "");
+}
+
+/**
+ * Best playable source: a progressive file when one exists, otherwise an HLS rendition
+ * (preferring audio+video, <=720p) that the frontend plays through hls.js.
+ */
+export function pickPreview(info: YtDlpInfo): PreviewSource | undefined {
+  const file = pickPreviewUrl(info);
+  if (file) return { url: file, kind: "file" };
+
+  const hls = (info.formats ?? []).filter((f) => isHttpUrl(f.url) && isHlsFormat(f) && isVideoCandidate(f));
+  if (hls.length === 0) return undefined;
+  const muxed = hls.filter((f) => f.acodec && f.acodec !== "none");
+  const pool = muxed.length > 0 ? muxed : hls;
+  const score = (f: YtDlpFormat): number => {
+    const h = getFormatHeight(f) ?? 0;
+    return h === 0 ? 0 : h <= 720 ? 1_000 + h : 1_000 - h;
+  };
+  const best = pool.reduce((a, b) => (score(b) > score(a) ? b : a));
+  return { url: best.url as string, kind: "hls" };
+}
+
+/**
+ * Picks ONE URL a plain <video> element can actually play: a progressive (non-HLS/DASH)
+ * mp4/webm, preferring audio+video in a single file, H.264 in MP4, and <=720p.
+ * (The old logic took the first format with a video codec, i.e. yt-dlp's WORST format, often
+ * video-only or an HLS playlist that Chrome/Firefox cannot play natively.)
+ */
+export function pickPreviewUrl(info: YtDlpInfo): string | undefined {
+  const progressive = (info.formats ?? []).filter(
+    (f) => isHttpUrl(f.url) && !isStreamingManifest(f) && isVideoCandidate(f) && isBrowserPlayableExt(f.ext),
+  );
+
+  if (progressive.length > 0) {
+    const muxed = progressive.filter((f) => f.acodec && f.acodec !== "none");
+    const pool = muxed.length > 0 ? muxed : progressive;
+    const score = (f: YtDlpFormat): number => {
+      const h = getFormatHeight(f) ?? 0;
+      const mp4 = ["mp4", "m4v", "mov"].includes((f.ext ?? "").toLowerCase());
+      const h264 = !f.vcodec || /^(avc1|h264)/i.test(f.vcodec);
+      const safeCodec = mp4 && h264 ? 100_000 : 0;
+      const hScore = h === 0 ? 0 : h <= 720 ? 1_000 + h : 1_000 - h;
+      return safeCodec + hScore;
+    };
+    const best = pool.reduce((a, b) => (score(b) > score(a) ? b : a));
+    return best.url;
+  }
+
+  // Single-file sources (generic direct links) expose the media at the top level.
+  if (
+    isHttpUrl(info.url) &&
+    !IMAGE_RE.test(info.url) &&
+    !MANIFEST_RE.test(info.url) &&
+    isBrowserPlayableExt(info.ext) &&
+    (info.formats?.length ?? 0) === 0
+  ) {
+    return info.url;
+  }
+  return undefined;
 }

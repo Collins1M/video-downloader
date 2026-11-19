@@ -9,6 +9,7 @@ import {
   ExtractionFailedError,
   AuthenticationRequiredError,
   AgeConsentRequiredError,
+  SourceBlockedError,
 } from "@video-downloader/media-extractor";
 import { MediaAnalyzer } from "./media-analyzer.interface";
 import {
@@ -18,6 +19,7 @@ import {
   ProcessingFailedException,
   AuthenticationRequiredException,
   AgeConsentRequiredException,
+  SourceBlockedException,
 } from "../common/exceptions/app-exceptions";
 
 @Injectable()
@@ -44,6 +46,7 @@ export class YtDlpMediaAnalyzer implements MediaAnalyzer {
       if (err instanceof ExtractionTimeoutError) throw new ProcessingTimeoutException();
       if (err instanceof AgeConsentRequiredError) throw new AgeConsentRequiredException();
       if (err instanceof AuthenticationRequiredError) throw new AuthenticationRequiredException();
+      if (err instanceof SourceBlockedError) throw new SourceBlockedException();
       if (err instanceof ExtractionFailedError) throw new ProcessingFailedException();
       throw new ProcessingFailedException();
     }

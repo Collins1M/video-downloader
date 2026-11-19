@@ -1,7 +1,16 @@
 export { analyzeUrl, detectPlatform } from "./extractor";
-export { fetchYtDlpInfo, fetchYtDlpFormat, runYtDlp } from "./yt-dlp";
+export { probeDuration } from "./probe-duration";
+export { fetchYtDlpInfo, fetchYtDlpFormat, runYtDlp, classifyYtDlpFailure, resolveDuration } from "./yt-dlp";
 export type { YtDlpInfo, YtDlpFormat } from "./yt-dlp";
-export { buildFormatOptions, resolveFormatTarget, containerForFormatId, outputFileName } from "./format-mapper";
+export {
+  buildFormatOptions,
+  resolveFormatTarget,
+  containerForFormatId,
+  outputFileName,
+  hasVideoFormats,
+  pickPreviewUrl,
+  pickPreview,
+} from "./format-mapper";
 export type { ResolvedTarget, ResolvedVideoTarget, ResolvedAudioTarget } from "./format-mapper";
 export {
   UnsupportedSourceError,
@@ -10,6 +19,7 @@ export {
   ExtractionFailedError,
   AuthenticationRequiredError,
   AgeConsentRequiredError,
+  SourceBlockedError,
   FormatNotFoundError,
   FileTooLargeError,
 } from "./errors";

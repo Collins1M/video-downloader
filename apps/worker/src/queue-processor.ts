@@ -14,6 +14,9 @@ import {
   ExtractionFailedError,
   FormatNotFoundError,
   FileTooLargeError,
+  AuthenticationRequiredError,
+  AgeConsentRequiredError,
+  SourceBlockedError,
 } from "@video-downloader/media-extractor";
 import { mergeVideoAudio, remuxToMp4, extractAudioToMp3, convertToGif } from "./ffmpeg";
 import { loadWorkerConfig } from "./config";
@@ -65,7 +68,8 @@ export async function processVideoJob(job: Job<VideoProcessingJobData>): Promise
     // then can resolve to a private IP now (DNS rebinding TOCTOU).
     await validateUrl(dbJob.sourceUrl);
 
-    const info = await fetchYtDlpInfo(dbJob.sourceUrl, EXTRACT_TIMEOUT_MS, config.ytDlpCookies);
+    const ageConsent = Boolean(dbJob.ageConsent ?? job.data.ageConsent);
+    const info = await fetchYtDlpInfo(dbJob.sourceUrl, EXTRACT_TIMEOUT_MS, config.ytDlpCookies, true, ageConsent);
     const target = resolveFormatTarget(info, dbJob.format);
     await setProgress(10);
 
@@ -88,7 +92,7 @@ export async function processVideoJob(job: Job<VideoProcessingJobData>): Promise
         videoTmp,
         FETCH_TIMEOUT_MS,
         config.ytDlpCookies,
-        false,
+        ageConsent,
         (p) => {
           const mapped = Math.min(videoMaxProgress, Math.round(10 + (p / 100) * (videoMaxProgress - 10)));
           setProgress(mapped);
@@ -108,7 +112,7 @@ export async function processVideoJob(job: Job<VideoProcessingJobData>): Promise
           audioTmp,
           FETCH_TIMEOUT_MS,
           config.ytDlpCookies,
-          false,
+          ageConsent,
           (p) => {
             const mapped = Math.min(60, Math.round(40 + (p / 100) * 20));
             setProgress(mapped);
@@ -138,7 +142,7 @@ export async function processVideoJob(job: Job<VideoProcessingJobData>): Promise
         audioTmp,
         FETCH_TIMEOUT_MS,
         config.ytDlpCookies,
-        false,
+        ageConsent,
         (p) => {
           const mapped = Math.min(50, Math.round(10 + (p / 100) * 40));
           setProgress(mapped);
@@ -162,7 +166,7 @@ export async function processVideoJob(job: Job<VideoProcessingJobData>): Promise
         videoTmp,
         FETCH_TIMEOUT_MS,
         config.ytDlpCookies,
-        false,
+        ageConsent,
         (p) => {
           const mapped = Math.min(50, Math.round(10 + (p / 100) * 40));
           setProgress(mapped);
@@ -203,6 +207,7 @@ export async function processVideoJob(job: Job<VideoProcessingJobData>): Promise
           outputPath,
           FETCH_TIMEOUT_MS,
           config.ytDlpCookies,
+          ageConsent,
         );
       }
       await setProgress(90);
@@ -307,6 +312,9 @@ function isKnownError(err: unknown): boolean {
     err instanceof VideoUnavailableError ||
     err instanceof ExtractionTimeoutError ||
     err instanceof ExtractionFailedError ||
+    err instanceof AuthenticationRequiredError ||
+    err instanceof AgeConsentRequiredError ||
+    err instanceof SourceBlockedError ||
     err instanceof FormatNotFoundError ||
     err instanceof FileTooLargeError ||
     err instanceof UnsafeUrlError
@@ -320,6 +328,8 @@ function isUnrecoverable(err: unknown): boolean {
   return (
     err instanceof UnsupportedSourceError ||
     err instanceof VideoUnavailableError ||
+    err instanceof AuthenticationRequiredError ||
+    err instanceof AgeConsentRequiredError ||
     err instanceof FormatNotFoundError ||
     err instanceof FileTooLargeError ||
     err instanceof UnsafeUrlError

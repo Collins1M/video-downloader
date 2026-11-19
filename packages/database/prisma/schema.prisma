@@ -53,6 +53,10 @@ model DownloadJob {
   // BullMQ job, and worker logs as one correlated thread.
   requestId   String?
 
+  // True when the user confirmed the age-verification prompt during analyze;
+  // the worker needs it to re-extract age-gated media.
+  ageConsent  Boolean   @default(false)
+
   @@index([status])
   @@index([expiresAt])
   @@index([sessionId])

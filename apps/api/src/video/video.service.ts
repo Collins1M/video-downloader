@@ -1,98 +1,105 @@
-import { Injectable, type MessageEvent } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InjectQueue } from "@nestjs/bullmq";
-import { Queue } from "bullmq";
-import { Observable } from "rxjs";
+import type { Queue } from "bullmq";
+import type { Observable } from "rxjs";
+import type { MessageEvent } from "@nestjs/common";
 import { promises as fs } from "node:fs";
-import type {
-  AnalyzeResponse,
-  CreateDownloadResponse,
-  JobStatusResponse,
-  VideoProcessingJobData,
+import { extname } from "node:path";
+import {
+  VIDEO_PROCESSING_QUEUE,
+  type AnalyzeResponse,
+  type CreateDownloadResponse,
+  type JobStatus,
+  type JobStatusResponse,
+  type VideoProcessingJobData,
 } from "@video-downloader/types";
-import { VIDEO_PROCESSING_QUEUE } from "@video-downloader/types";
 import { safeTempFilePath } from "@video-downloader/security";
 import { outputFileName } from "@video-downloader/media-extractor";
 import { PrismaService } from "../prisma/prisma.service";
 import { MediaAnalyzer } from "./media-analyzer.interface";
+import { UrlValidatorService } from "../common/security/url-validator.service";
+import { QueueEventsService, type JobEventPayload } from "../queue/queue-events.service";
+import { withTimeout } from "../common/with-timeout";
 import {
+  FileExpiredException,
   JobNotFoundException,
   JobNotReadyException,
-  FileExpiredException,
   ProcessingFailedException,
 } from "../common/exceptions/app-exceptions";
-import { UrlValidatorService } from "../common/security/url-validator.service";
-import { withTimeout } from "../common/with-timeout";
-import { QueueEventsService } from "../queue/queue-events.service";
+
+const ENQUEUE_TIMEOUT_MS = 5_000;
+const ACTIVE_STATUSES: JobStatus[] = ["queued", "processing"];
 
 @Injectable()
 export class VideoService {
+  private readonly logger = new Logger(VideoService.name);
+
   constructor(
     private readonly prisma: PrismaService,
-    private readonly mediaAnalyzer: MediaAnalyzer,
-    private readonly config: ConfigService,
+    private readonly analyzer: MediaAnalyzer,
     private readonly urlValidator: UrlValidatorService,
     private readonly queueEvents: QueueEventsService,
+    private readonly config: ConfigService,
     @InjectQueue(VIDEO_PROCESSING_QUEUE) private readonly queue: Queue<VideoProcessingJobData>,
   ) {}
 
   async analyze(url: string, ageConsent?: boolean): Promise<AnalyzeResponse> {
     await this.urlValidator.validate(url);
-
     const timeoutMs = Number(this.config.get("ANALYZE_TIMEOUT_MS") ?? 60_000);
-    return this.mediaAnalyzer.analyze(url, timeoutMs, ageConsent);
+    return this.analyzer.analyze(url, timeoutMs, ageConsent);
   }
 
   async createDownload(
     url: string,
     formatId: string,
-    ipAddress: string,
+    ip: string,
     sessionId: string,
     requestId?: string,
+    ageConsent?: boolean,
   ): Promise<CreateDownloadResponse> {
     await this.urlValidator.validate(url);
-
-    const ttlMinutes = Number(this.config.get("TEMP_FILE_TTL_MINUTES") ?? 30);
 
     const job = await this.prisma.downloadJob.create({
       data: {
         sourceUrl: url,
         format: formatId,
         status: "queued",
-        progress: 0,
-        ipAddress,
+        ipAddress: ip,
         sessionId,
         requestId,
-        expiresAt: new Date(Date.now() + ttlMinutes * 60_000),
+        ageConsent: Boolean(ageConsent),
       },
     });
 
     const attempts = Number(this.config.get("JOB_RETRY_ATTEMPTS") ?? 3);
-    const backoffMs = Number(this.config.get("JOB_RETRY_BACKOFF_MS") ?? 15_000);
+    const backoffDelay = Number(this.config.get("JOB_RETRY_BACKOFF_MS") ?? 5_000);
 
     try {
       await withTimeout(
         this.queue.add(
           "process",
-          { downloadJobId: job.id, sourceUrl: url, formatId, requestId },
-          { jobId: job.id, attempts, backoff: { type: "exponential", delay: backoffMs } },
+          { downloadJobId: job.id, sourceUrl: url, formatId, requestId, ageConsent: Boolean(ageConsent) },
+          {
+            jobId: job.id,
+            attempts,
+            backoff: { type: "exponential", delay: backoffDelay },
+            removeOnComplete: { age: 3600 },
+            removeOnFail: { age: 3600 },
+          },
         ),
-        5000,
+        ENQUEUE_TIMEOUT_MS,
         "enqueue download job",
       );
     } catch (err) {
+      // Never leave a row stuck in "queued" with nothing that will ever process it.
+      this.logger.error(`Failed to enqueue job ${job.id}: ${String(err)}`);
       await this.prisma.downloadJob
         .update({
           where: { id: job.id },
-          data: {
-            status: "failed",
-            error: "Something went wrong while preparing your download. Please try again.",
-            completedAt: new Date(),
-          },
+          data: { status: "failed", error: "Could not enqueue the job", completedAt: new Date() },
         })
-        .catch(() => {
-        });
-
+        .catch(() => undefined);
       throw new ProcessingFailedException();
     }
 
@@ -100,83 +107,62 @@ export class VideoService {
   }
 
   async getJobStatus(id: string): Promise<JobStatusResponse> {
-    const job = await this.prisma.downloadJob.findUnique({ where: { id } });
-    if (!job) {
-      throw new JobNotFoundException();
-    }
-
-    return {
-      id: job.id,
-      status: job.status,
-      progress: job.progress,
-      error: job.error ?? undefined,
-    };
+    const job = await this.prisma.downloadJob.findUnique({
+      where: { id },
+      select: { id: true, status: true, progress: true, error: true },
+    });
+    if (!job) throw new JobNotFoundException();
+    return { id: job.id, status: job.status, progress: job.progress, ...(job.error ? { error: job.error } : {}) };
   }
 
   async cancelJob(id: string): Promise<JobStatusResponse> {
     const job = await this.prisma.downloadJob.findUnique({ where: { id } });
-    if (!job) {
-      throw new JobNotFoundException();
-    }
+    if (!job) throw new JobNotFoundException();
 
-    if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
-      return {
-        id: job.id,
-        status: job.status,
-        progress: job.progress,
-        error: job.error ?? undefined,
-      };
+    if (!ACTIVE_STATUSES.includes(job.status)) {
+      return { id: job.id, status: job.status, progress: job.progress, ...(job.error ? { error: job.error } : {}) };
     }
 
     const updated = await this.prisma.downloadJob.update({
       where: { id },
-      data: { status: "cancelled" },
+      data: { status: "cancelled", completedAt: new Date(), expiresAt: new Date(Date.now() + 5 * 60_000) },
     });
 
-    const bullJob = await this.queue.getJob(id);
-    if (bullJob) {
-      const state = await bullJob.getState();
-      if (state === "waiting" || state === "delayed") {
-        await bullJob.remove();
-      }
-    }
+    // Best effort: a job that is currently locked by a worker can't be removed; the worker
+    // re-checks the DB status and stops on "cancelled".
+    await this.queue
+      .getJob(id)
+      .then((bullJob) => bullJob?.remove())
+      .catch(() => undefined);
 
-    return {
-      id: updated.id,
-      status: updated.status,
-      progress: updated.progress,
-      error: updated.error ?? undefined,
-    };
+    return { id: updated.id, status: updated.status, progress: updated.progress };
   }
 
   async streamJobEvents(id: string): Promise<Observable<MessageEvent>> {
-    const job = await this.prisma.downloadJob.findUnique({ where: { id } });
-    if (!job) {
-      throw new JobNotFoundException();
-    }
+    const job = await this.prisma.downloadJob.findUnique({
+      where: { id },
+      select: { id: true, status: true, progress: true, error: true },
+    });
+    if (!job) throw new JobNotFoundException();
 
-    return this.queueEvents.streamJobEvents(id, {
+    const initial: JobEventPayload = {
       jobId: job.id,
       status: job.status,
       progress: job.progress,
-      error: job.error ?? undefined,
-    });
+      ...(job.error ? { error: job.error } : {}),
+    };
+    return this.queueEvents.streamJobEvents(id, initial);
   }
-
 
   async getJobFilePath(id: string): Promise<{ path: string; filename: string }> {
     const job = await this.prisma.downloadJob.findUnique({ where: { id } });
-    if (!job) {
-      throw new JobNotFoundException();
-    }
+    if (!job) throw new JobNotFoundException();
 
-    if (job.status !== "completed") {
-      throw new JobNotReadyException();
-    }
+    if (ACTIVE_STATUSES.includes(job.status)) throw new JobNotReadyException();
+    if (job.status !== "completed") throw new FileExpiredException();
 
-    const tempDir = this.config.getOrThrow<string>("TEMP_DIR");
-    const filename = outputFileName(job.format);
-    const path = safeTempFilePath(tempDir, job.id, filename);
+    const tempDir = this.config.get<string>("TEMP_DIR") ?? "/var/tmp/video-downloader";
+    const path = safeTempFilePath(tempDir, job.id, outputFileName(job.format));
 
     try {
       await fs.access(path);
@@ -184,21 +170,13 @@ export class VideoService {
       throw new FileExpiredException();
     }
 
-    let baseName = sanitizeForFilename(job.title ?? job.id);
-    const slideMatch = /^slide(\d+)-/i.exec(job.format);
-    if (slideMatch) {
-      baseName = `${baseName}-slide-${slideMatch[1]}`;
-    }
-
-    const downloadName = `${baseName}.${filename.split(".").pop()}`;
-    return { path, filename: downloadName };
+    // ASCII-only, header-safe file name derived from the media title.
+    const base =
+      (job.title ?? "")
+        .replace(/[^\w\s.-]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 100) || "download";
+    return { path, filename: `${base}${extname(path)}` };
   }
-}
-
-function sanitizeForFilename(input: string): string {
-  return input
-    .toLowerCase()
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80) || "download";
 }

@@ -52,6 +52,16 @@ export class ProcessingFailedException extends AppException {
   }
 }
 
+export class SourceBlockedException extends AppException {
+  constructor() {
+    super(
+      "SOURCE_BLOCKED",
+      "The source site is blocking automated requests right now. Please try again in a few minutes.",
+      HttpStatus.SERVICE_UNAVAILABLE,
+    );
+  }
+}
+
 export class AuthenticationRequiredException extends AppException {
   constructor() {
     super(

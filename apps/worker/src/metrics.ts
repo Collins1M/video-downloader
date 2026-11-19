@@ -1,62 +1,52 @@
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import * as client from "@prometheus-io/client";
 import { logger } from "./logger";
 
-export const register = new client.Registry();
-client.collectDefaultMetrics({ register, prefix: "worker_" });
+export const registry = new client.Registry();
+client.collectDefaultMetrics({ register: registry, prefix: "worker_" });
 
 export const jobsProcessedTotal = new client.Counter({
   name: "worker_jobs_processed_total",
-  help: "Total number of jobs completed successfully",
-  registers: [register],
+  help: "Download jobs completed successfully",
+  registers: [registry],
 });
 
 export const jobsFailedTotal = new client.Counter({
   name: "worker_jobs_failed_total",
-  help: "Total number of jobs that ended in permanent failure (retries exhausted, or unrecoverable)",
-  registers: [register],
+  help: "Download jobs that failed permanently (no retries left)",
+  registers: [registry],
 });
 
 export const jobsRetriedTotal = new client.Counter({
   name: "worker_jobs_retried_total",
-  help: "Total number of transient failures that triggered a retry (job requeued, not yet failed)",
-  registers: [register],
+  help: "Download job attempts that failed and were re-queued",
+  registers: [registry],
 });
 
 export const jobProcessingDuration = new client.Histogram({
   name: "worker_job_processing_duration_seconds",
-  help: "Wall-clock time from job start to a terminal (completed/failed) state",
-  buckets: [1, 5, 15, 30, 60, 120, 300, 600],
-  registers: [register],
+  help: "Wall-clock time spent on a job, from start to success/final failure",
+  buckets: [1, 5, 15, 30, 60, 120, 300, 600, 900],
+  registers: [registry],
 });
 
-/**
- * A dedicated HTTP server for exactly one route (/metrics) — not a
- * general-purpose server. The worker deliberately has no other HTTP
- * surface (see apps/worker README); this exists purely so Prometheus
- * can scrape it.
- */
-export function startMetricsServer(port: number): void {
-  const server = createServer((req, res) => {
-    if (req.url === "/metrics") {
-      register
-        .metrics()
-        .then((body) => {
-          res.setHeader("Content-Type", register.contentType);
-          res.end(body);
-        })
-        .catch((err) => {
-          res.statusCode = 500;
-          res.end("Failed to collect metrics");
-          logger.error({ err }, "Failed to collect metrics");
-        });
+/** Tiny dedicated HTTP server: the worker has no other HTTP surface for Prometheus to scrape. */
+export function startMetricsServer(port: number): Server {
+  const server = createServer(async (req, res) => {
+    if (req.method === "GET" && req.url === "/metrics") {
+      try {
+        res.writeHead(200, { "Content-Type": registry.contentType });
+        res.end(await registry.metrics());
+      } catch (err) {
+        logger.error({ err }, "Failed to render metrics");
+        res.writeHead(500).end();
+      }
       return;
     }
-    res.statusCode = 404;
-    res.end("Not found");
+    res.writeHead(404).end();
   });
 
-  server.listen(port, () => {
-    logger.info({ port }, "Metrics server listening on /metrics");
-  });
+  server.on("error", (err) => logger.error({ err, port }, "Metrics server error"));
+  server.listen(port, () => logger.info({ port }, "Worker metrics server listening"));
+  return server;
 }

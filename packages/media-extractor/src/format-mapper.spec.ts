@@ -4,6 +4,9 @@ import {
   resolveFormatTarget,
   containerForFormatId,
   outputFileName,
+  hasVideoFormats,
+  pickPreviewUrl,
+  pickPreview,
 } from "./format-mapper";
 import { FormatNotFoundError } from "./errors";
 import type { YtDlpInfo } from "./yt-dlp";
@@ -189,5 +192,111 @@ describe("containerForFormatId / outputFileName", () => {
   it("infers mp3 for audio tier ids", () => {
     expect(containerForFormatId("128kbps-mp3")).toBe("mp3");
     expect(outputFileName("128kbps-mp3")).toBe("output.mp3");
+  });
+});
+
+describe("video without a duration", () => {
+  const noDuration: YtDlpInfo = {
+    id: "n",
+    title: "No duration",
+    thumbnail: "https://cdn.example.com/t.jpg",
+    duration: undefined,
+    formats: [
+      { format_id: "hd", ext: "mp4", height: 720, vcodec: "avc1.64001f", acodec: "mp4a.40.2", tbr: 1500, url: "https://cdn.example.com/v.mp4" },
+    ],
+  };
+
+  it("is not offered an image download just because duration is missing", () => {
+    const options = buildFormatOptions(noDuration);
+    expect(options.some((o) => o.type === "image")).toBe(false);
+    expect(options.some((o) => o.type === "video")).toBe(true);
+  });
+
+  it("is still detected as an image when there are no video formats", () => {
+    const photo: YtDlpInfo = {
+      id: "p",
+      title: "Photo",
+      thumbnail: "https://cdn.example.com/p.jpg",
+      formats: [{ format_id: "image", ext: "jpg", vcodec: "none", acodec: "none", url: "https://cdn.example.com/p.jpg" }],
+    };
+    expect(hasVideoFormats(photo)).toBe(false);
+    expect(buildFormatOptions(photo).some((o) => o.type === "image")).toBe(true);
+  });
+
+  it("does not mistake audio-only generic formats for video", () => {
+    expect(hasVideoFormats({ formats: [{ format_id: "audio-128", ext: "m4a", acodec: "mp4a" }] })).toBe(false);
+  });
+});
+
+describe("pickPreviewUrl", () => {
+  it("prefers a muxed H.264 mp4 at <=720p over video-only, HLS and higher resolutions", () => {
+    const url = pickPreviewUrl({
+      id: "y",
+      title: "t",
+      formats: [
+        { format_id: "hls", ext: "mp4", protocol: "m3u8_native", vcodec: "avc1", acodec: "mp4a", height: 720, url: "https://c/x.m3u8" },
+        { format_id: "137", ext: "mp4", vcodec: "avc1", acodec: "none", height: 1080, url: "https://c/video-only-1080.mp4" },
+        { format_id: "22", ext: "mp4", vcodec: "avc1", acodec: "mp4a", height: 720, url: "https://c/muxed-720.mp4" },
+        { format_id: "18", ext: "mp4", vcodec: "avc1", acodec: "mp4a", height: 360, url: "https://c/muxed-360.mp4" },
+        { format_id: "37", ext: "mp4", vcodec: "avc1", acodec: "mp4a", height: 1080, url: "https://c/muxed-1080.mp4" },
+      ],
+    });
+    expect(url).toBe("https://c/muxed-720.mp4");
+  });
+
+  it("falls back to a video-only progressive file rather than nothing", () => {
+    const url = pickPreviewUrl({
+      id: "y",
+      title: "t",
+      formats: [{ format_id: "135", ext: "mp4", vcodec: "avc1", acodec: "none", height: 480, url: "https://c/v480.mp4" }],
+    });
+    expect(url).toBe("https://c/v480.mp4");
+  });
+
+  it("returns undefined when only HLS/DASH or images exist (never a page or thumbnail URL)", () => {
+    expect(
+      pickPreviewUrl({
+        id: "h",
+        title: "t",
+        url: "https://example.com/watch?v=1",
+        formats: [{ format_id: "hls", ext: "mp4", protocol: "m3u8_native", vcodec: "avc1", acodec: "mp4a", url: "https://c/a.m3u8" }],
+      }),
+    ).toBeUndefined();
+    expect(
+      pickPreviewUrl({
+        id: "i",
+        title: "t",
+        url: "https://c/photo.jpg",
+        formats: [{ format_id: "image", ext: "jpg", vcodec: "none", acodec: "none", url: "https://c/photo.jpg" }],
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("pickPreview (HLS fallback)", () => {
+  const hlsOnly: YtDlpInfo = {
+    id: "h",
+    title: "t",
+    formats: [
+      { format_id: "hls-360", ext: "mp4", protocol: "m3u8_native", vcodec: "avc1", acodec: "mp4a", height: 360, url: "https://c/360.m3u8" },
+      { format_id: "hls-720", ext: "mp4", protocol: "m3u8_native", vcodec: "avc1", acodec: "mp4a", height: 720, url: "https://c/720.m3u8" },
+      { format_id: "hls-1080", ext: "mp4", protocol: "m3u8_native", vcodec: "avc1", acodec: "mp4a", height: 1080, url: "https://c/1080.m3u8" },
+    ],
+  };
+
+  it("uses an HLS rendition (<=720p) only when no progressive file exists", () => {
+    expect(pickPreview(hlsOnly)).toEqual({ url: "https://c/720.m3u8", kind: "hls" });
+  });
+
+  it("prefers a progressive file over HLS", () => {
+    const withFile: YtDlpInfo = {
+      ...hlsOnly,
+      formats: [...(hlsOnly.formats ?? []), { format_id: "18", ext: "mp4", vcodec: "avc1", acodec: "mp4a", height: 360, url: "https://c/f.mp4" }],
+    };
+    expect(pickPreview(withFile)).toEqual({ url: "https://c/f.mp4", kind: "file" });
+  });
+
+  it("never returns a preview for photos", () => {
+    expect(pickPreview({ id: "i", title: "t", formats: [{ format_id: "image", ext: "jpg", vcodec: "none", acodec: "none", url: "https://c/p.jpg" }] })).toBeUndefined();
   });
 });

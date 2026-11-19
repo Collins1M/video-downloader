@@ -52,6 +52,16 @@ export class AgeConsentRequiredError extends Error {
   }
 }
 
+/** The site is public but is rejecting OUR server (bot protection, rate limit, 403). */
+export class SourceBlockedError extends Error {
+  detail?: string;
+  constructor(detail?: string) {
+    super("The source site is blocking automated requests right now. Please try again in a few minutes.");
+    this.name = "SourceBlockedError";
+    this.detail = detail;
+  }
+}
+
 export class FormatNotFoundError extends Error {
   constructor() {
     super("The requested format is no longer available for this video.");

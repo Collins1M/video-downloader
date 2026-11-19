@@ -1,5 +1,5 @@
-import { IsString, IsNotEmpty, MaxLength, Matches } from "class-validator";
-import { ApiProperty } from "@nestjs/swagger";
+import { IsString, IsNotEmpty, MaxLength, Matches, IsOptional, IsBoolean } from "class-validator";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 export class CreateDownloadRequestDto {
   @ApiProperty({
@@ -26,4 +26,12 @@ export class CreateDownloadRequestDto {
     message: "formatId may only contain letters, numbers, - and _",
   })
   formatId!: string;
+
+  @ApiPropertyOptional({
+    description: "True when the user confirmed the age-verification prompt returned by POST /video/analyze.",
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  ageConsent?: boolean;
 }
