@@ -206,7 +206,7 @@ describe("TLS verification", () => {
   beforeEach(() => {
     execFileMock.mockReset();
     resetImpersonationProbe();
-    delete process.env.YT_DLP_INSECURE_TLS;
+    vi.unstubAllEnvs();
   });
 
   it("verifies certificates by default", async () => {
@@ -217,11 +217,11 @@ describe("TLS verification", () => {
   });
 
   it("only disables verification when YT_DLP_INSECURE_TLS=1", async () => {
-    process.env.YT_DLP_INSECURE_TLS = "1";
+    vi.stubEnv("YT_DLP_INSECURE_TLS", "1");
     mockExecResult(null, JSON.stringify({ id: "x", title: "t", formats: [] }), "");
     await fetchYtDlpInfo("https://example.com/video", 5000);
     const call = execFileMock.mock.calls.find((c) => (c[1] as string[]).includes("--dump-single-json"));
     expect(call![1]).toContain("--no-check-certificates");
-    delete process.env.YT_DLP_INSECURE_TLS;
+    vi.unstubAllEnvs();
   });
 });

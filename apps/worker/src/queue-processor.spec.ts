@@ -97,6 +97,9 @@ vi.mock("@video-downloader/media-extractor", () => ({
   UnsupportedSourceError: class UnsupportedSourceError extends Error {},
   VideoUnavailableError: class VideoUnavailableError extends Error {},
   ExtractionTimeoutError: class ExtractionTimeoutError extends Error {},
+  AuthenticationRequiredError: class AuthenticationRequiredError extends Error {},
+  AgeConsentRequiredError: class AgeConsentRequiredError extends Error {},
+  SourceBlockedError: class SourceBlockedError extends Error {},
 }));
 
 vi.mock("./ffmpeg", () => ({

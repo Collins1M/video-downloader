@@ -145,7 +145,7 @@ describe("resolveFormatTarget", () => {
     const infoWithBothCodecsAt720: YtDlpInfo = {
       ...info,
       formats: [
-        ...info.formats,
+        ...(info.formats ?? []),
         { format_id: "999", ext: "mp4", height: 720, vcodec: "avc1.4d401f", acodec: "none", tbr: 1800 },
       ],
     };
