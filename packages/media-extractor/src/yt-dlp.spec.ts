@@ -127,6 +127,13 @@ describe("classifyYtDlpFailure", () => {
     expect(classifyYtDlpFailure(msg, { url: "https://example.com/v/1" })).toBeInstanceOf(ExtractionFailedError);
   });
 
+  it("reports a repeated adult-site redirect (after consent) as a blocked source, not a login", () => {
+    const msg = "Deprecated Feature: Passing cookies as a header\nERROR: [PornHub] x: Redirection detected; the video may be deleted or require login";
+    const err = classifyYtDlpFailure(msg, { url: "https://www.pornhub.com/view_video.php?viewkey=x", ageConsent: true });
+    expect(err).toBeInstanceOf(SourceBlockedError);
+    expect((err as Error & { detail?: string }).detail).not.toMatch(/deprecated feature/i);
+  });
+
   it("reports real login walls as AuthenticationRequired", () => {
     expect(classifyYtDlpFailure("ERROR: login required; use --cookies", {})).toBeInstanceOf(AuthenticationRequiredError);
   });

@@ -172,7 +172,7 @@ describe("resolveFormatTarget", () => {
   });
 
   it("throws FormatNotFoundError for audio when the source has no audio track", () => {
-    const noAudio: YtDlpInfo = { ...info, formats: info.formats.filter((f) => f.format_id !== "140") };
+    const noAudio: YtDlpInfo = { ...info, formats: (info.formats ?? []).filter((f) => f.format_id !== "140") };
     expect(() => resolveFormatTarget(noAudio, "128kbps-mp3")).toThrow(FormatNotFoundError);
   });
 

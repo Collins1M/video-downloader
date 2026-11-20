@@ -75,8 +75,23 @@ async function bootstrap() {
             "X-Forwarded-For",
             "Origin",
             "Accept",
+            "Range",
+            "If-Range",
+            "If-None-Match",
+            "If-Modified-Since",
+            "Last-Event-ID",
+            "Cache-Control",
         ],
-        exposedHeaders: ["set-cookie", "Content-Disposition", "Content-Length", "Content-Type"],
+        exposedHeaders: [
+            "set-cookie",
+            "Content-Disposition",
+            "Content-Length",
+            "Content-Type",
+            "Content-Range",
+            "Accept-Ranges",
+            "ETag",
+            "Last-Modified",
+        ],
     });
     const port = process.env.PORT ? Number(process.env.PORT) : 4000;
     await app.listen(port);

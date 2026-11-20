@@ -112,9 +112,8 @@ function buildYtDlpArgs(
     finalArgs.push("--add-header", "X-IG-WWW-Claim: 0");
   }
 
-  if (url && url.includes("pornhub")) {
-    finalArgs.push("--add-header", "Cookie: age_verified=1; accessType=1; hasVisited=1");
-  }
+  // PornHub's age cookies are written to the Netscape cookie file (ensureCookieFile); passing
+  // them as a Cookie header is deprecated in yt-dlp and unscoped, so it is intentionally not used.
 
   finalArgs.push(...args);
 
@@ -139,9 +138,14 @@ const ADULT_HOST_RE = /pornhub|xvideos|xhamster|redtube|youporn|xnxx/i;
  * ORDER MATTERS: bot-checks must be matched before the generic "sign in" login rule.
  */
 export function classifyYtDlpFailure(stderr: string, ctx: { url?: string; ageConsent?: boolean } = {}): Error {
-  const lower = (stderr ?? "").toLowerCase();
+  // yt-dlp's "Deprecated Feature" notices are noise, not the failure reason.
+  const detail = (stderr ?? "")
+    .split("\n")
+    .filter((line) => !/^deprecated feature:/i.test(line.trim()))
+    .join("\n")
+    .trim();
+  const lower = detail.toLowerCase();
   const has = (...needles: string[]) => needles.some((n) => lower.includes(n));
-  const detail = stderr;
 
   if (has("unsupported url")) return new UnsupportedSourceError(detail);
 
@@ -163,10 +167,17 @@ export function classifyYtDlpFailure(stderr: string, ctx: { url?: string; ageCon
   }
 
   // Age gates
-  const ageGate =
+  const explicitAgeGate =
     has("sign in to confirm your age", "confirm your age", "age-restricted", "age restricted", "age verification") ||
-    has("isn't available to everyone", "can't be seen by certain audiences", "certain audiences") ||
-    (has("redirection detected") && ADULT_HOST_RE.test(ctx.url ?? ""));
+    has("isn't available to everyone", "can't be seen by certain audiences", "certain audiences");
+  const adultRedirect = has("redirection detected") && ADULT_HOST_RE.test(ctx.url ?? "");
+
+  // Consent was already given and the adult site STILL redirects: that is a region/IP block,
+  // a removed video or bot protection - not a login. Say so instead of asking for a login.
+  if (adultRedirect && !explicitAgeGate && ctx.ageConsent) {
+    return new SourceBlockedError(detail);
+  }
+  const ageGate = explicitAgeGate || adultRedirect;
   if (ageGate) {
     // First pass: ask the user for consent. If consent was already given and it still
     // fails, the platform really wants an authenticated session.
