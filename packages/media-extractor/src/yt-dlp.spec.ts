@@ -87,6 +87,13 @@ describe("fetchYtDlpInfo", () => {
     expect(info.title).toBe("Video");
   });
 
+  it("uses a randomized title for direct Instagram image URLs", async () => {
+    const info = await fetchYtDlpInfo("https://cdninstagram.com/image.jpg", 5000);
+
+    expect(info.title).toMatch(/^photo-[0-9a-f]{16}$/);
+    expect(info.title).not.toBe("Instagram Photo");
+  });
+
   it("throws ExtractionFailedError for non-JSON stdout", async () => {
     mockExecResult(null, "not json at all", "");
     await expect(fetchYtDlpInfo("https://example.com/video", 5000)).rejects.toThrow(ExtractionFailedError);

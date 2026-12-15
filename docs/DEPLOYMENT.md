@@ -35,7 +35,7 @@ Edit `.env`:
 - `LOG_LEVEL` — `info` by default; set to `debug` for more verbose logs while diagnosing an issue
 - `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN` — leave unset to disable error tracking entirely (default); set to enable optional Sentry integration across all three services
 - `METRICS_PORT` — the worker's dedicated `/metrics` port (default 9091), reachable within the Docker network for a Prometheus container on the same network — see `apps/worker/README.md` for the caveat on scraping multiple worker replicas
-- `RATE_LIMIT_DOWNLOAD_PER_MINUTE`, `RATE_LIMIT_POLLING_PER_MINUTE` — per-endpoint rate-limit tiers alongside `RATE_LIMIT_PER_MINUTE` (Phase 13) — see `apps/api/README.md` for why job-status polling needs its own, much higher limit
+- `RATE_LIMIT_DOWNLOAD_PER_MINUTE` — defaults to 100 download-job submissions per minute; `RATE_LIMIT_POLLING_PER_MINUTE` — per-endpoint rate-limit tier alongside `RATE_LIMIT_PER_MINUTE` (Phase 13) — see `apps/api/README.md` for why job-status polling needs its own, much higher limit
 
 **Never commit `.env`.** It's already in `.gitignore`.
 

@@ -25,6 +25,19 @@ export interface RunYtDlpOptions {
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
+function randomizedInstagramPhotoTitle(): string {
+  return `photo-${crypto.randomBytes(8).toString("hex")}`;
+}
+
+function instagramTitleOrRandom(title: unknown): string {
+  if (typeof title !== "string") return randomizedInstagramPhotoTitle();
+
+  const cleaned = decodeHtmlEntities(title).trim();
+  return cleaned && !/^instagram(?:\s+(?:photo|post))?$/i.test(cleaned)
+    ? cleaned
+    : randomizedInstagramPhotoTitle();
+}
+
 /**
  * Browser impersonation (`--impersonate chrome`) needs yt-dlp's optional `curl-cffi`
  * dependency. Passing the flag WITHOUT it makes yt-dlp abort on every single request
@@ -351,7 +364,7 @@ export async function fetchYtDlpInfo(
   if (/\.(jpg|jpeg|png|webp)($|\?)/i.test(url) || (url.includes("cdninstagram.com") && !url.includes(".mp4"))) {
     return {
       id: "image",
-      title: "Instagram Photo",
+      title: randomizedInstagramPhotoTitle(),
       thumbnail: url,
       url,
       formats: [
@@ -513,11 +526,9 @@ export function shortcodeToMediaId(shortcode: string): string {
 function parseInstagramMediaItem(media: any, shortcode: string): YtDlpInfo | null {
   if (!media) return null;
 
-  const title =
-    media.title ||
-    media.caption?.text ||
-    media.edge_media_to_caption?.edges?.[0]?.node?.text ||
-    "Instagram Post";
+  const title = instagramTitleOrRandom(
+    media.title || media.caption?.text || media.edge_media_to_caption?.edges?.[0]?.node?.text,
+  );
 
   // Check for carousel: carousel_media or edge_sidecar_to_children
   const sidecarEdges = media.edge_sidecar_to_children?.edges || media.carousel_media;
@@ -793,7 +804,7 @@ export async function fetchInstagramEmbedMedia(shortcode: string): Promise<YtDlp
 
       return {
         id: shortcode,
-        title: "Instagram Post",
+        title: randomizedInstagramPhotoTitle(),
         thumbnail: embedImageUrls[0],
         duration: 0,
         webpage_url: `https://www.instagram.com/p/${shortcode}/`,
@@ -980,6 +991,7 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
     "Twitterbot/1.0",
     "Googlebot/2.1 (+http://www.google.com/bot.html)",
   ];
+  let title = randomizedInstagramPhotoTitle();
 
   for (const ua of userAgents) {
     try {
@@ -995,10 +1007,9 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
 
       const html = await res.text();
 
-      let title = "Instagram Photo";
       const ogTitleMatch = html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i);
       if (ogTitleMatch) {
-        title = decodeHtmlEntities(ogTitleMatch[1]);
+        title = instagramTitleOrRandom(ogTitleMatch[1]);
       }
 
       // 1. Check for carousel slides strictly within the post's edge_sidecar_to_children block

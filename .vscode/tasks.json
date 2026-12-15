@@ -1,0 +1,33 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Test media extractor fallback title",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"run",
+				"test",
+				"--workspace=packages/media-extractor",
+				"--",
+				"src/yt-dlp.spec.ts"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Verify Instagram fallback title",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"run",
+				"test",
+				"--workspace=packages/media-extractor",
+				"--",
+				"src/yt-dlp.spec.ts"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		}
+	]
+}

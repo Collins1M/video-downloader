@@ -35,8 +35,8 @@ active (~50 req/min). Any download running longer than ~12 seconds
 would have started failing with 429s mid-progress. Now three
 independent named tiers (`src/app.module.ts`): `general`
 (`RATE_LIMIT_PER_MINUTE`, applies to `/video/analyze` and file
-downloads), `download` (`RATE_LIMIT_DOWNLOAD_PER_MINUTE`, stricter —
-the most expensive operation), and `polling`
+downloads), `download` (`RATE_LIMIT_DOWNLOAD_PER_MINUTE`, defaults to
+100 requests/minute and applies to job creation), and `polling`
 (`RATE_LIMIT_POLLING_PER_MINUTE`, default 120/min — comfortable
 headroom over the frontend's actual polling rate). `VideoController` is
 `@SkipThrottle()`'d at the class level and each route explicitly opts

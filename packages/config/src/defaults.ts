@@ -3,7 +3,7 @@ export const APP_DEFAULTS = {
   maxProcessingTimeSeconds: 900,
   maxConcurrentJobsPerIp: 2,
   rateLimitPerMinute: 10,
-  rateLimitDownloadPerMinute: 150,
+  rateLimitDownloadPerMinute: 100,
   rateLimitPollingPerMinute: 120,
   tempFileTtlMinutes: 30,
 } as const;
