@@ -39,7 +39,7 @@ import { AppLoggerModule } from "./common/logging/logger.module";
               config.get("RATE_LIMIT_PER_MINUTE") ??
               config.get("RATE_LIMIT") ??
               config.get("REQUESTS") ??
-              APP_DEFAULTS.rateLimitPerMINUTE ??
+              APP_DEFAULTS.rateLimitPerMinute ??
               100
             ),
           },
