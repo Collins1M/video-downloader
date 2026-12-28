@@ -138,6 +138,26 @@ export function buildFormatOptions(info: YtDlpInfo): FormatOption[] {
   console.log(`[FormatMapper] Curating formats for: ${info.title}`);
   const rawFormats = info.formats ?? [];
 
+  const topImageFormat = rawFormats.find(
+    (f) =>
+      f.format_id === "image" ||
+      f.format_id?.startsWith("image-") ||
+      ((!f.vcodec || f.vcodec === "none") &&
+        (!f.acodec || f.acodec === "none") &&
+        ["jpg", "jpeg", "png", "webp"].includes(f.ext?.toLowerCase() ?? "")),
+  );
+
+  if (topImageFormat && !hasVideoFormats(info)) {
+    return [
+      {
+        id: "best-image",
+        type: "image",
+        container: topImageFormat.ext || "jpg",
+        resolution: topImageFormat.height ? `${topImageFormat.height}p` : "HD",
+      },
+    ];
+  }
+
   // Debug: Log all raw formats to understand why they might be filtered out
   rawFormats.forEach((f) => {
     console.log(
