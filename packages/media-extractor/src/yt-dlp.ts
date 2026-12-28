@@ -542,8 +542,11 @@ function parseInstagramMediaItem(media: any, shortcode: string): YtDlpInfo | nul
       if (isVideo) {
         mediaUrl = node.video_versions?.[0]?.url || node.video_url || "";
       } else {
-        mediaUrl = node.display_url || node.image_versions2?.candidates?.[0]?.url || "";
-        if (!mediaUrl && node.display_resources && node.display_resources.length > 0) {
+        if (node.image_versions2?.candidates && Array.isArray(node.image_versions2.candidates) && node.image_versions2.candidates.length > 0) {
+          mediaUrl = node.image_versions2.candidates[0].url;
+        } else if (node.display_url) {
+          mediaUrl = node.display_url;
+        } else if (node.display_resources && node.display_resources.length > 0) {
           const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
           mediaUrl = sorted[0].src;
         }
@@ -845,6 +848,10 @@ export async function fetchInstagramEmbedMedia(shortcode: string): Promise<YtDlp
 function getFullSizeInstagramImageUrl(url: string): string {
   if (!url) return "";
   let cleanUrl = url.replace(/\\u0026/g, "&").replace(/\\/g, "").replace(/&amp;/g, "&");
+
+  // Replace square grid thumbnail host path (t51.71878-15) with uncropped feed image path (t51.2885-15)
+  cleanUrl = cleanUrl.replace(/t51\.71878-15/gi, "t51.2885-15");
+
   return cleanUrl
     .replace(/c\d+\.\d+\.\d+\.\d+a_/gi, "")
     .replace(/s\d+x\d+_/gi, "")
@@ -1083,8 +1090,11 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
           if (isVideo && node.video_url) {
             mediaUrl = node.video_url;
           } else {
-            mediaUrl = node.display_url || node.image_versions2?.candidates?.[0]?.url || "";
-            if (!mediaUrl && node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
+            if (node.image_versions2?.candidates && Array.isArray(node.image_versions2.candidates) && node.image_versions2.candidates.length > 0) {
+              mediaUrl = node.image_versions2.candidates[0].url;
+            } else if (node.display_url) {
+              mediaUrl = node.display_url;
+            } else if (node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
               const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
               mediaUrl = sorted[0].src;
             }
