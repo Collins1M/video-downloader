@@ -1013,10 +1013,37 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
         title = instagramTitleOrRandom(ogTitleMatch[1]);
       }
 
-      // 1. Check for carousel slides in script tags or HTML matching edge_sidecar_to_children or carousel_media
-      let edges: any[] | null = null;
+      // 1. Check for carousel slides in script tags matching this post's shortcode specifically
+      let mediaObj: any = null;
       const scriptRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
       let matchScript;
+      while ((matchScript = scriptRegex.exec(html)) !== null) {
+        const sc = matchScript[1];
+        if (sc.includes(shortcode) && (sc.includes("edge_sidecar_to_children") || sc.includes("carousel_media") || sc.includes("shortcode_media"))) {
+          try {
+            const sm = sc.match(/"shortcode_media"\s*:\s*(\{[\s\S]*?\})/);
+            if (sm) {
+              const parsed = JSON.parse(sm[1]);
+              if (parsed && (parsed.edge_sidecar_to_children || parsed.carousel_media)) {
+                mediaObj = parsed;
+                break;
+              }
+            }
+          } catch {
+            // continue
+          }
+        }
+      }
+
+      if (mediaObj) {
+        const parsedInfo = parseInstagramMediaItem(mediaObj, shortcode);
+        if (parsedInfo && parsedInfo.entries && parsedInfo.entries.length > 0) {
+          console.log(`[InstagramImageExtractor] Extracted exact ${parsedInfo.entries.length} media item(s) for ${shortcode}`);
+          return parsedInfo;
+        }
+      }
+
+      let edges: any[] | null = null;
       while ((matchScript = scriptRegex.exec(html)) !== null) {
         const sc = matchScript[1];
         if (sc.includes("edge_sidecar_to_children") || sc.includes("carousel_media")) {

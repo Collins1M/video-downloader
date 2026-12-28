@@ -6,6 +6,7 @@ import { Logger } from "nestjs-pino";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { AppModule } from "./app.module";
+import { ConfigService } from "@nestjs/config";
 import { AllExceptionsFilter } from "./common/filters/http-exception.filter";
 import { sessionIdMiddleware } from "./common/security/session-id.middleware";
 import { initSentry } from "./common/logging/sentry";
@@ -17,6 +18,11 @@ async function bootstrap() {
     const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
     app.useLogger(app.get(Logger));
     const logger = app.get(Logger);
+
+    const configService = app.get(ConfigService);
+    logger.log(`[Config] Loaded RATE_LIMIT_PER_MINUTE = ${configService.get("RATE_LIMIT_PER_MINUTE") ?? process.env.RATE_LIMIT_PER_MINUTE ?? "not set"}`);
+    logger.log(`[Config] Loaded RATE_LIMIT_DOWNLOAD_PER_MINUTE = ${configService.get("RATE_LIMIT_DOWNLOAD_PER_MINUTE") ?? process.env.RATE_LIMIT_DOWNLOAD_PER_MINUTE ?? "not set"}`);
+    logger.log(`[Config] Loaded RATE_LIMIT_POLLING_PER_MINUTE = ${configService.get("RATE_LIMIT_POLLING_PER_MINUTE") ?? process.env.RATE_LIMIT_POLLING_PER_MINUTE ?? "not set"}`);
 
     app.set("trust proxy", 1);
 
