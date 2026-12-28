@@ -78,11 +78,11 @@ export async function analyzeUrl(
 
         const entryVideoInfo: VideoInfo = {
           title: entry.title || (isImage ? `Photo ${index + 1}` : `Video ${index + 1}`),
-          thumbnail: entry.thumbnail ?? info.thumbnail ?? "",
+          thumbnail: entry.thumbnail ?? entry.url ?? info.thumbnail ?? "",
           duration: entryDuration,
           source: entrySource,
           platform: entryPlatform,
-          videoUrl: entryPreview?.url,
+          videoUrl: entryPreview?.url || (isImage ? entry.url : undefined),
           previewKind: entryPreview?.kind,
         };
 
@@ -147,11 +147,11 @@ export async function analyzeUrl(
 
   const videoInfo: VideoInfo = {
     title: info.title,
-    thumbnail: info.thumbnail ?? "",
+    thumbnail: info.thumbnail ?? info.url ?? "",
     duration,
     source: mainSource,
     platform: mainPlatform,
-    videoUrl: preview?.url,
+    videoUrl: preview?.url || (isImage ? info.url : undefined),
     previewKind: preview?.kind,
   };
 

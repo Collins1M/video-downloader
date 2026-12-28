@@ -413,7 +413,8 @@ export async function fetchYtDlpInfo(
     const normalizeImageEntry = (entry: YtDlpInfo, index?: number) => {
       // Many extractors omit vcodec (direct links, HLS...). Judge by codec, extension, protocol
       // and duration so real videos are never rewritten into "image posts".
-      const looksLikeVideo = hasVideoFormats(entry) || (entry.duration ?? 0) > 0;
+      const isVideoPlatform = /youtube|youtu\.be|vimeo|dailymotion|twitch/i.test(`${entry.extractor || ""} ${entry.extractor_key || ""} ${entry.webpage_url || ""} ${info.webpage_url || ""}`);
+      const looksLikeVideo = isVideoPlatform || hasVideoFormats(entry) || (entry.duration ?? 0) > 0;
       if (!looksLikeVideo) {
         let bestThumbUrl = entry.thumbnail;
         let bestWidth = 1080;
@@ -1056,6 +1057,7 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
             mediaUrl = node.display_url || "";
           }
           mediaUrl = getFullSizeInstagramImageUrl(mediaUrl);
+          console.log(`[InstagramImageExtractor] Slide ${index + 1} mediaUrl:`, mediaUrl);
 
           const isVideo = Boolean(node.is_video || node.video_url);
           if (isVideo && node.video_url) {
