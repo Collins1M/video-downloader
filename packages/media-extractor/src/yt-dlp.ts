@@ -1012,69 +1012,93 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
         title = instagramTitleOrRandom(ogTitleMatch[1]);
       }
 
-      // 1. Check for carousel slides strictly within the post's edge_sidecar_to_children block
-      const sidecarMatch = /"edge_sidecar_to_children"\s*:\s*\{\s*"edges"\s*:\s*(\[\s*\{[\s\S]*?\}\s*\])\s*\}/.exec(html);
-      if (sidecarMatch) {
-        try {
-          const edges = JSON.parse(sidecarMatch[1]);
-          if (Array.isArray(edges) && edges.length > 0) {
-            const entries: YtDlpInfo[] = edges.map((edge: any, index: number) => {
-              const node = edge.node || edge;
-              let mediaUrl = "";
-              if (node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
-                const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
-                mediaUrl = sorted[0].src;
-              } else {
-                mediaUrl = node.display_url || "";
+      // 1. Check for carousel slides in script tags or HTML matching edge_sidecar_to_children or carousel_media
+      let edges: any[] | null = null;
+      const scriptRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+      let matchScript;
+      while ((matchScript = scriptRegex.exec(html)) !== null) {
+        const sc = matchScript[1];
+        if (sc.includes("edge_sidecar_to_children") || sc.includes("carousel_media")) {
+          try {
+            const m = sc.match(/"edges"\s*:\s*(\[\s*\{[\s\S]*?\}\s*\])/) || sc.match(/"carousel_media"\s*:\s*(\[\s*\{[\s\S]*?\}\s*\])/);
+            if (m) {
+              const parsedEdges = JSON.parse(m[1]);
+              if (Array.isArray(parsedEdges) && parsedEdges.length > 0) {
+                edges = parsedEdges;
+                break;
               }
-              mediaUrl = getFullSizeInstagramImageUrl(mediaUrl);
-
-              const isVideo = Boolean(node.is_video || node.video_url);
-              if (isVideo && node.video_url) {
-                mediaUrl = node.video_url;
-              }
-
-              return {
-                id: `${shortcode}-${index + 1}`,
-                title: `${title} (Slide ${index + 1}/${edges.length})`,
-                thumbnail: mediaUrl,
-                duration: 0,
-                webpage_url: postUrl,
-                url: mediaUrl,
-                extractor_key: "Instagram",
-                extractor: "instagram",
-                formats: [
-                  {
-                    format_id: isVideo ? `video-${index + 1}` : `image-${index + 1}`,
-                    ext: isVideo ? "mp4" : "jpg",
-                    height: 1080,
-                    vcodec: isVideo ? "h264" : "none",
-                    acodec: isVideo ? "aac" : "none",
-                    protocol: "https",
-                    url: mediaUrl,
-                  },
-                ],
-              };
-            });
-
-            console.log(`[InstagramImageExtractor] Extracted ${entries.length} carousel slide(s) for ${shortcode}`);
-            return {
-              id: shortcode,
-              title,
-              thumbnail: entries[0].thumbnail,
-              duration: 0,
-              webpage_url: postUrl,
-              url: entries[0].url,
-              extractor_key: "Instagram",
-              extractor: "instagram",
-              _type: "playlist",
-              entries,
-              formats: entries[0].formats,
-            };
+            }
+          } catch {
+            // continue
           }
-        } catch {
-          // ignore parse error
         }
+      }
+
+      if (!edges) {
+        const sidecarMatch = /"edge_sidecar_to_children"\s*:\s*\{\s*"edges"\s*:\s*(\[\s*\{[\s\S]*?\}\s*\])\s*\}/.exec(html) || /"carousel_media"\s*:\s*(\[\s*\{[\s\S]*?\}\s*\])/.exec(html);
+        if (sidecarMatch) {
+          try {
+            edges = JSON.parse(sidecarMatch[1]);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (edges && Array.isArray(edges) && edges.length > 0) {
+        const entries: YtDlpInfo[] = edges.map((edge: any, index: number) => {
+          const node = edge.node || edge;
+          let mediaUrl = "";
+          if (node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
+            const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
+            mediaUrl = sorted[0].src;
+          } else {
+            mediaUrl = node.display_url || "";
+          }
+          mediaUrl = getFullSizeInstagramImageUrl(mediaUrl);
+
+          const isVideo = Boolean(node.is_video || node.video_url);
+          if (isVideo && node.video_url) {
+            mediaUrl = node.video_url;
+          }
+
+          return {
+            id: `${shortcode}-${index + 1}`,
+            title: `${title} (Slide ${index + 1}/${edges.length})`,
+            thumbnail: mediaUrl,
+            duration: 0,
+            webpage_url: postUrl,
+            url: mediaUrl,
+            extractor_key: "Instagram",
+            extractor: "instagram",
+            formats: [
+              {
+                format_id: isVideo ? `video-${index + 1}` : `image-${index + 1}`,
+                ext: isVideo ? "mp4" : "jpg",
+                height: 1080,
+                vcodec: isVideo ? "h264" : "none",
+                acodec: isVideo ? "aac" : "none",
+                protocol: "https",
+                url: mediaUrl,
+              },
+            ],
+          };
+        });
+
+        console.log(`[InstagramImageExtractor] Extracted ${entries.length} carousel slide(s) for ${shortcode}`);
+        return {
+          id: shortcode,
+          title,
+          thumbnail: entries[0].thumbnail,
+          duration: 0,
+          webpage_url: postUrl,
+          url: entries[0].url,
+          extractor_key: "Instagram",
+          extractor: "instagram",
+          _type: "playlist",
+          entries,
+          formats: entries[0].formats,
+        };
       }
 
       // 2. If not a carousel, extract ONLY this post's media from OpenGraph tags
