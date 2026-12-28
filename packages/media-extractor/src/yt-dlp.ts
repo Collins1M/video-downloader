@@ -542,13 +542,10 @@ function parseInstagramMediaItem(media: any, shortcode: string): YtDlpInfo | nul
       if (isVideo) {
         mediaUrl = node.video_versions?.[0]?.url || node.video_url || "";
       } else {
-        if (node.image_versions2?.candidates && node.image_versions2.candidates.length > 0) {
-          mediaUrl = node.image_versions2.candidates[0].url;
-        } else if (node.display_resources && node.display_resources.length > 0) {
+        mediaUrl = node.display_url || node.image_versions2?.candidates?.[0]?.url || "";
+        if (!mediaUrl && node.display_resources && node.display_resources.length > 0) {
           const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
           mediaUrl = sorted[0].src;
-        } else {
-          mediaUrl = node.display_url || "";
         }
       }
 
@@ -851,7 +848,8 @@ function getFullSizeInstagramImageUrl(url: string): string {
   return cleanUrl
     .replace(/c\d+\.\d+\.\d+\.\d+a_/gi, "")
     .replace(/s\d+x\d+_/gi, "")
-    .replace(/p\d+x\d+_/gi, "");
+    .replace(/p\d+x\d+_/gi, "")
+    .replace(/(\?|&)stp=c\d+[^&]*/gi, "");
 }
 
 export async function fetchInstagramStoryMedia(url: string): Promise<YtDlpInfo | null> {
@@ -1081,19 +1079,18 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
         const entries: YtDlpInfo[] = edges.map((edge: any, index: number) => {
           const node = edge.node || edge;
           let mediaUrl = "";
-          if (node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
-            const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
-            mediaUrl = sorted[0].src;
-          } else {
-            mediaUrl = node.display_url || "";
-          }
-          mediaUrl = getFullSizeInstagramImageUrl(mediaUrl);
-          console.log(`[InstagramImageExtractor] Slide ${index + 1} mediaUrl:`, mediaUrl);
-
           const isVideo = Boolean(node.is_video || node.video_url);
           if (isVideo && node.video_url) {
             mediaUrl = node.video_url;
+          } else {
+            mediaUrl = node.display_url || node.image_versions2?.candidates?.[0]?.url || "";
+            if (!mediaUrl && node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
+              const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
+              mediaUrl = sorted[0].src;
+            }
           }
+          mediaUrl = getFullSizeInstagramImageUrl(mediaUrl);
+          console.log(`[InstagramImageExtractor] Slide ${index + 1} mediaUrl:`, mediaUrl);
 
           return {
             id: `${shortcode}-${index + 1}`,
