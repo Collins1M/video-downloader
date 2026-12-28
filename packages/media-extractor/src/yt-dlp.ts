@@ -847,7 +847,11 @@ export async function fetchInstagramEmbedMedia(shortcode: string): Promise<YtDlp
 
 function getFullSizeInstagramImageUrl(url: string): string {
   if (!url) return "";
-  return url.replace(/\\u0026/g, "&").replace(/\\/g, "").replace(/&amp;/g, "&");
+  let cleanUrl = url.replace(/\\u0026/g, "&").replace(/\\/g, "").replace(/&amp;/g, "&");
+  return cleanUrl
+    .replace(/c\d+\.\d+\.\d+\.\d+a_/gi, "")
+    .replace(/s\d+x\d+_/gi, "")
+    .replace(/p\d+x\d+_/gi, "");
 }
 
 export async function fetchInstagramStoryMedia(url: string): Promise<YtDlpInfo | null> {
