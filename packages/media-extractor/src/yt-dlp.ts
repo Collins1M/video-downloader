@@ -543,16 +543,22 @@ function parseInstagramMediaItem(media: any, shortcode: string): YtDlpInfo | nul
         mediaUrl = node.video_versions?.[0]?.url || node.video_url || "";
       } else {
         if (node.image_versions2?.candidates && Array.isArray(node.image_versions2.candidates) && node.image_versions2.candidates.length > 0) {
-          mediaUrl = node.image_versions2.candidates[0].url;
+          const sorted = [...node.image_versions2.candidates].sort((a: any, b: any) => ((b.height || 0) * (b.width || 0)) - ((a.height || 0) * (a.width || 0)));
+          mediaUrl = sorted[0].url;
         } else if (node.display_url) {
           mediaUrl = node.display_url;
         } else if (node.display_resources && node.display_resources.length > 0) {
-          const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
+          const sorted = [...node.display_resources].sort((a: any, b: any) => ((b.config_height || 0) * (b.config_width || 0)) - ((a.config_height || 0) * (a.config_width || 0)));
           mediaUrl = sorted[0].src;
         }
       }
 
       mediaUrl = getFullSizeInstagramImageUrl(mediaUrl);
+      console.log(`[InstagramImageExtractor] Slide ${index + 1} dimensions:`, {
+        dimensions: node.dimensions,
+        candidates: node.image_versions2?.candidates?.map((c: any) => `${c.width}x${c.height}`),
+        mediaUrl,
+      });
 
       const itemThumb =
         node.image_versions2?.candidates?.[0]?.url ||
@@ -852,11 +858,15 @@ function getFullSizeInstagramImageUrl(url: string): string {
   // Replace square grid thumbnail host path (t51.71878-15) with uncropped feed image path (t51.2885-15)
   cleanUrl = cleanUrl.replace(/t51\.71878-15/gi, "t51.2885-15");
 
+  // Completely remove stp (Server Transform Pipeline) parameter which forces 1080x1080 square cropping
+  cleanUrl = cleanUrl
+    .replace(/([\?&])stp=[^&]*&?/gi, "$1")
+    .replace(/[\?&]$/, "");
+
   return cleanUrl
     .replace(/c\d+\.\d+\.\d+\.\d+a_/gi, "")
     .replace(/s\d+x\d+_/gi, "")
-    .replace(/p\d+x\d+_/gi, "")
-    .replace(/(\?|&)stp=c\d+[^&]*/gi, "");
+    .replace(/p\d+x\d+_/gi, "");
 }
 
 export async function fetchInstagramStoryMedia(url: string): Promise<YtDlpInfo | null> {
@@ -1091,11 +1101,12 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
             mediaUrl = node.video_url;
           } else {
             if (node.image_versions2?.candidates && Array.isArray(node.image_versions2.candidates) && node.image_versions2.candidates.length > 0) {
-              mediaUrl = node.image_versions2.candidates[0].url;
+              const sorted = [...node.image_versions2.candidates].sort((a: any, b: any) => ((b.height || 0) * (b.width || 0)) - ((a.height || 0) * (a.width || 0)));
+              mediaUrl = sorted[0].url;
             } else if (node.display_url) {
               mediaUrl = node.display_url;
             } else if (node.display_resources && Array.isArray(node.display_resources) && node.display_resources.length > 0) {
-              const sorted = [...node.display_resources].sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
+              const sorted = [...node.display_resources].sort((a: any, b: any) => ((b.config_height || 0) * (b.config_width || 0)) - ((a.config_height || 0) * (a.config_width || 0)));
               mediaUrl = sorted[0].src;
             }
           }
