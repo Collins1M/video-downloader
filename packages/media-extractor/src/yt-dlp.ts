@@ -371,7 +371,7 @@ export async function fetchYtDlpInfo(
         {
           format_id: "image",
           ext: "jpg",
-          height: 1080,
+          height: 1440,
           width: 1080,
           vcodec: "none",
           acodec: "none",
@@ -429,12 +429,14 @@ export async function fetchYtDlpInfo(
           if (imgUrl) {
             entry.url = imgUrl;
             entry.thumbnail = imgUrl;
+            const h = entry.height || entry.dimensions?.height || 1440;
+            const w = entry.width || entry.dimensions?.width || 1080;
             entry.formats = [
               {
                 format_id: `image-${idx + 1}`,
                 ext: "jpg",
-                height: entry.height || 1080,
-                width: entry.width || 1080,
+                height: h,
+                width: w,
                 vcodec: "none",
                 acodec: "none",
                 protocol: "https",
@@ -452,7 +454,7 @@ export async function fetchYtDlpInfo(
       if (!looksLikeVideo) {
         let bestThumbUrl = entry.thumbnail;
         let bestWidth = 1080;
-        let bestHeight = 1080;
+        let bestHeight = 1440;
         if (entry.thumbnails && Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
           const sorted = [...entry.thumbnails].sort(
             (a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)),
@@ -892,7 +894,6 @@ function getFullSizeInstagramImageUrl(url: string): string {
   // Replace square grid thumbnail host path (t51.71878-15) with uncropped feed image path (t51.2885-15)
   cleanUrl = cleanUrl.replace(/t51\.71878-15/gi, "t51.2885-15");
 
-  // Completely remove stp (Server Transform Pipeline) parameter which forces 1080x1080 square cropping
   cleanUrl = cleanUrl
     .replace(/([\?&])stp=[^&]*&?/gi, "$1")
     .replace(/[\?&]$/, "");
