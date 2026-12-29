@@ -889,19 +889,8 @@ export async function fetchInstagramEmbedMedia(shortcode: string): Promise<YtDlp
 
 function getFullSizeInstagramImageUrl(url: string): string {
   if (!url) return "";
-  let cleanUrl = url.replace(/\\u0026/g, "&").replace(/\\/g, "").replace(/&amp;/g, "&");
-
-  // Replace square grid thumbnail host path (t51.71878-15) with uncropped feed image path (t51.2885-15)
-  cleanUrl = cleanUrl.replace(/t51\.71878-15/gi, "t51.2885-15");
-
-  cleanUrl = cleanUrl
-    .replace(/([\?&])stp=[^&]*&?/gi, "$1")
-    .replace(/[\?&]$/, "");
-
-  return cleanUrl
-    .replace(/c\d+\.\d+\.\d+\.\d+a_/gi, "")
-    .replace(/s\d+x\d+_/gi, "")
-    .replace(/p\d+x\d+_/gi, "");
+  // Only unescape JSON/HTML entities; modifying path or query params invalidates Instagram's `oh=` signature (403).
+  return url.replace(/\\u0026/g, "&").replace(/\\/g, "").replace(/&amp;/g, "&");
 }
 
 export async function fetchInstagramStoryMedia(url: string): Promise<YtDlpInfo | null> {
