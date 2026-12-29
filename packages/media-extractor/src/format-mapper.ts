@@ -28,17 +28,18 @@ export interface ResolvedGifTarget {
 
 export interface ResolvedImageTarget {
   kind: "image";
-  container: "jpg";
+  container: "jpg" | "png";
   imageFormatId: string;
   imageUrl?: string;
 }
 
 export type ResolvedTarget = ResolvedVideoTarget | ResolvedAudioTarget | ResolvedGifTarget | ResolvedImageTarget;
 
-export function containerForFormatId(formatId: string): "mp4" | "mp3" | "gif" | "jpg" {
+export function containerForFormatId(formatId: string): "mp4" | "mp3" | "gif" | "jpg" | "png" {
   const cleanId = /^slide\d+-(.+)$/.exec(formatId)?.[1] ?? formatId;
   if (cleanId.endsWith("-mp3")) return "mp3";
   if (cleanId.endsWith("-gif")) return "gif";
+  if (cleanId.endsWith("-png")) return "png";
   if (cleanId.endsWith("-jpg") || cleanId.endsWith("-image") || cleanId === "best-image") return "jpg";
   return "mp4";
 }
@@ -148,11 +149,13 @@ export function buildFormatOptions(info: YtDlpInfo): FormatOption[] {
   );
 
   if (topImageFormat && !hasVideoFormats(info)) {
+    const ext = (topImageFormat.ext || "jpg").toLowerCase();
+    const isPng = ext === "png" || (topImageFormat.url || "").toLowerCase().includes(".png");
     return [
       {
-        id: "best-image",
+        id: isPng ? "best-png" : "best-image",
         type: "image",
-        container: topImageFormat.ext || "jpg",
+        container: isPng ? "png" : "jpg",
         resolution: topImageFormat.height ? `${topImageFormat.height}p` : "HD",
       },
     ];
@@ -354,9 +357,12 @@ export function resolveFormatTarget(info: YtDlpInfo, formatId: string): Resolved
           ["jpg", "jpeg", "png", "webp"].includes(f.ext?.toLowerCase() ?? "")),
     );
 
+    const imgExt = (imageFormat?.ext || "").toLowerCase();
+    const isPng = imgExt === "png" || (imageUrl || "").toLowerCase().includes(".png");
+
     return {
       kind: "image",
-      container: "jpg",
+      container: isPng ? "png" : "jpg",
       imageFormatId: imageFormat?.format_id ?? formatId,
       imageUrl,
     };
