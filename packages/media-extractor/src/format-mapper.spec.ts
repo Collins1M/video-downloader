@@ -193,6 +193,43 @@ describe("containerForFormatId / outputFileName", () => {
     expect(containerForFormatId("128kbps-mp3")).toBe("mp3");
     expect(outputFileName("128kbps-mp3")).toBe("output.mp3");
   });
+
+  it("infers png and jpg for image format ids (including slide prefixes)", () => {
+    expect(containerForFormatId("best-png")).toBe("png");
+    expect(containerForFormatId("slide1-best-png")).toBe("png");
+    expect(containerForFormatId("best-image")).toBe("jpg");
+    expect(containerForFormatId("slide2-best-image")).toBe("jpg");
+    expect(containerForFormatId("image")).toBe("jpg");
+    expect(containerForFormatId("image-3")).toBe("jpg");
+  });
+
+  it("resolves best-png and slideN-best-png image targets without throwing", () => {
+    const pngInfo: YtDlpInfo = {
+      id: "image",
+      title: "PNG photo",
+      url: "https://cdn.example.com/photo.png?token=abc",
+      thumbnail: "https://cdn.example.com/photo.png?token=abc",
+      formats: [
+        {
+          format_id: "image",
+          ext: "jpg",
+          vcodec: "none",
+          acodec: "none",
+          url: "https://cdn.example.com/photo.png?token=abc",
+        },
+      ],
+    };
+    expect(resolveFormatTarget(pngInfo, "best-png")).toMatchObject({
+      kind: "image",
+      container: "png",
+      imageUrl: "https://cdn.example.com/photo.png?token=abc",
+    });
+    expect(resolveFormatTarget(pngInfo, "slide5-best-png")).toMatchObject({
+      kind: "image",
+      container: "png",
+      imageUrl: "https://cdn.example.com/photo.png?token=abc",
+    });
+  });
 });
 
 describe("video without a duration", () => {

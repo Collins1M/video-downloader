@@ -40,7 +40,15 @@ export function containerForFormatId(formatId: string): "mp4" | "mp3" | "gif" | 
   if (cleanId.endsWith("-mp3")) return "mp3";
   if (cleanId.endsWith("-gif")) return "gif";
   if (cleanId.endsWith("-png")) return "png";
-  if (cleanId.endsWith("-jpg") || cleanId.endsWith("-image") || cleanId === "best-image") return "jpg";
+  if (
+    cleanId.endsWith("-jpg") ||
+    cleanId.endsWith("-image") ||
+    cleanId === "best-image" ||
+    cleanId === "image" ||
+    cleanId.startsWith("image-")
+  ) {
+    return "jpg";
+  }
   return "mp4";
 }
 
@@ -321,6 +329,7 @@ export function resolveFormatTarget(info: YtDlpInfo, formatId: string): Resolved
   if (
     formatId === "best-image" ||
     formatId === "best-jpg" ||
+    formatId === "best-png" ||
     formatId === "image" ||
     formatId.startsWith("image-") ||
     formatId === "medium-image" ||
@@ -358,7 +367,8 @@ export function resolveFormatTarget(info: YtDlpInfo, formatId: string): Resolved
     );
 
     const imgExt = (imageFormat?.ext || "").toLowerCase();
-    const isPng = imgExt === "png" || (imageUrl || "").toLowerCase().includes(".png");
+    const isPng =
+      formatId === "best-png" || imgExt === "png" || (imageUrl || "").toLowerCase().includes(".png");
 
     return {
       kind: "image",
