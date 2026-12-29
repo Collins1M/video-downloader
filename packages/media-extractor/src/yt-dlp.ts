@@ -453,16 +453,16 @@ export async function fetchYtDlpInfo(
       const looksLikeVideo = isVideoPlatform || hasVideoFormats(entry) || (entry.duration ?? 0) > 0;
       if (!looksLikeVideo) {
         let bestThumbUrl = entry.thumbnail;
-        let bestWidth = 1080;
-        let bestHeight = 1440;
+        let bestWidth: number | undefined;
+        let bestHeight: number | undefined;
         if (entry.thumbnails && Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
           const sorted = [...entry.thumbnails].sort(
             (a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)),
           );
           if (sorted[0]?.url) {
             bestThumbUrl = sorted[0].url;
-            bestWidth = sorted[0].width || 1080;
-            bestHeight = sorted[0].height || 1080;
+            bestWidth = sorted[0].width || undefined;
+            bestHeight = sorted[0].height || undefined;
           }
         }
         if (bestThumbUrl) {
@@ -993,8 +993,6 @@ export async function fetchTikTokPhotoPost(url: string): Promise<YtDlpInfo | nul
         {
           format_id: `image-${index + 1}`,
           ext: "jpg",
-          height: 1080,
-          width: 1080,
           vcodec: "none",
           acodec: "none",
           protocol: "https",
@@ -1225,7 +1223,6 @@ export async function fetchInstagramImagePost(url: string): Promise<YtDlpInfo | 
                 {
                   format_id: "image",
                   ext: "jpg",
-                  height: 1080,
                   vcodec: "none",
                   acodec: "none",
                   protocol: "https",

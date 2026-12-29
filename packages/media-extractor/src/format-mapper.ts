@@ -339,7 +339,7 @@ export function resolveFormatTarget(info: YtDlpInfo, formatId: string): Resolved
           .filter((t) => (t.width && t.width <= 480) || (t.height && t.height <= 480))
           .sort((a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)))[0];
         if (smallThumb?.url) imageUrl = smallThumb.url;
-      } else {
+      } else if (!info.url) {
         const bestThumb = [...info.thumbnails].sort(
           (a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)),
         )[0];
