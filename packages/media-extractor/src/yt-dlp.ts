@@ -408,11 +408,45 @@ export async function fetchYtDlpInfo(
     applyDuration(info);
     info.entries?.forEach(applyDuration);
 
-    // If entries or single media has no video formats (e.g. Instagram image posts/carousels),
-    // normalize and extract the maximum resolution uncropped original image from thumbnails
+    // Normalize Instagram playlist/carousel entries so photo slides don't inherit parent video formats
+    if (info.entries && Array.isArray(info.entries)) {
+      const isInstagram = /instagram/i.test(`${info.extractor || ""} ${info.extractor_key || ""}`);
+      info.entries.forEach((e, idx) => {
+        const entry = e as any;
+        const isVideoNode = Boolean(
+          entry.is_video ||
+          entry.video_url ||
+          (entry.video_versions && entry.video_versions.length > 0) ||
+          (entry.duration && entry.duration > 0)
+        );
+
+        if (isInstagram && !isVideoNode) {
+          entry.duration = 0;
+          if (entry.title && entry.title.startsWith("Video by")) {
+            entry.title = entry.title.replace(/^Video by/i, "Photo by");
+          }
+          const imgUrl = getFullSizeInstagramImageUrl(entry.url || entry.thumbnail || "");
+          if (imgUrl) {
+            entry.url = imgUrl;
+            entry.thumbnail = imgUrl;
+            entry.formats = [
+              {
+                format_id: `image-${idx + 1}`,
+                ext: "jpg",
+                height: entry.height || 1080,
+                width: entry.width || 1080,
+                vcodec: "none",
+                acodec: "none",
+                protocol: "https",
+                url: imgUrl,
+              },
+            ];
+          }
+        }
+      });
+    }
+
     const normalizeImageEntry = (entry: YtDlpInfo, index?: number) => {
-      // Many extractors omit vcodec (direct links, HLS...). Judge by codec, extension, protocol
-      // and duration so real videos are never rewritten into "image posts".
       const isVideoPlatform = /youtube|youtu\.be|vimeo|dailymotion|twitch/i.test(`${entry.extractor || ""} ${entry.extractor_key || ""} ${entry.webpage_url || ""} ${info.webpage_url || ""}`);
       const looksLikeVideo = isVideoPlatform || hasVideoFormats(entry) || (entry.duration ?? 0) > 0;
       if (!looksLikeVideo) {
