@@ -452,10 +452,10 @@ export async function fetchYtDlpInfo(
       const isVideoPlatform = /youtube|youtu\.be|vimeo|dailymotion|twitch/i.test(`${entry.extractor || ""} ${entry.extractor_key || ""} ${entry.webpage_url || ""} ${info.webpage_url || ""}`);
       const looksLikeVideo = isVideoPlatform || hasVideoFormats(entry) || (entry.duration ?? 0) > 0;
       if (!looksLikeVideo) {
-        let bestThumbUrl = entry.thumbnail;
+        let bestThumbUrl = entry.url || entry.thumbnail;
         let bestWidth: number | undefined;
         let bestHeight: number | undefined;
-        if (entry.thumbnails && Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
+        if (!entry.url && entry.thumbnails && Array.isArray(entry.thumbnails) && entry.thumbnails.length > 0) {
           const sorted = [...entry.thumbnails].sort(
             (a, b) => ((b.width || 0) * (b.height || 0)) - ((a.width || 0) * (a.height || 0)),
           );
